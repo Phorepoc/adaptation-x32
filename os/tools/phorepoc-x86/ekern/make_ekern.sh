@@ -163,7 +163,7 @@ $CXX $DEFS $INCS $MED $PRE -DInitExtension=InitExtension_locmedia -DKernelModule
 $CXX $DEFS $INCS $MED $PRE -c "$EKA/drivers/locmedia/dmasupport.cpp" -o "$OUT/dmasupport.o"
 # With no disk the RAM drive is C:, and S60's startup refuses a RAM user drive: SSM's preuiservices list runs
 # customcmds' CheckUserDrive (ordinal 13, critical), which completes KErrNotFound for EMediaRam -> the Fail policy ->
-# a restart, or a boot that idles without WSERV (apsexe dies in RWsSession::Connect). As on the PinePhone board
+# a restart, or a boot that idles without WSERV (apsexe dies in RWsSession::Connect). As on the ARM phone board
 # (core tools/kernel/link_ekern.sh): an overlay of iram.cpp reports a fixed-size disk -- EMediaHardDisk, C: grown to
 # RAMC_MB (default 128) at creation, no variable-size attribute, no erase-block overload (FAT aligned its data area
 # to MaxSize and left no free clusters). RAMC_DISK=0 = the unmodified RAM drive.
