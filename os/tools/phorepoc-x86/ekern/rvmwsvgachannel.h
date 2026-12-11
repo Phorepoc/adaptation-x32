@@ -78,8 +78,18 @@ struct TVmwMob
 	TInt iOffset, iSize;		// DefineMob: a committed range of the pool
 	};
 
+// a surface shared between processes (hildon-port.md 7.43, C4): the owner exports one of its surfaces with its description and
+// gets a token; another process imports the token and gets the surface id + description to bind as a texture (read only by
+// convention). The share ends when the owner's channel closes (its surfaces are destroyed): an import then fails with KErrNotFound.
+struct TVmwShare
+	{
+	TInt iToken;				// export: out; import: in
+	TUint32 iSid;				// export: in (one of the caller's surfaces); import: out
+	TUint32 iWidth, iHeight, iFormat;	// export: in; import: out
+	};
+
 enum TVmwSvgaControl { EVmwCtrlGetInfo, EVmwCtrlOpenArena, EVmwCtrlSubmit, EVmwCtrlGetDevCaps, EVmwCtrlOpenPool, EVmwCtrlPoolCommit,
-	EVmwCtrlDefineMob, EVmwCtrlDestroyMob, EVmwCtrlScanout };
+	EVmwCtrlDefineMob, EVmwCtrlDestroyMob, EVmwCtrlScanout, EVmwCtrlExportSurface, EVmwCtrlImportSurface, EVmwCtrlUnexportSurface };
 
 #ifndef __KERNEL_MODE__
 class RVmwSvgaChannel : public RBusLogicalChannel
@@ -97,6 +107,9 @@ public:
 	// the client's screen target is the display: 1 = it defined one, 0 = it took it down, 2 = ask. Returns 1 while it is the display, 0 once it is not
 	// (the display driver takes it down itself as soon as the window server draws anything: see TVmwSvga::ScanoutDrop)
 	inline TInt Scanout(TInt aOp) { return DoControl(EVmwCtrlScanout, (TAny*)aOp); }
+	inline TInt ExportSurface(TVmwShare& aShare) { TPckg<TVmwShare> p(aShare); return DoControl(EVmwCtrlExportSurface, &p); }
+	inline TInt ImportSurface(TVmwShare& aShare) { TPckg<TVmwShare> p(aShare); return DoControl(EVmwCtrlImportSurface, &p); }
+	inline TInt UnexportSurface(TInt aToken) { return DoControl(EVmwCtrlUnexportSurface, (TAny*)aToken); }
 	inline TInt Submit(TVmwSubmit& aSub) { TPckg<TVmwSubmit> p(aSub); return DoControl(EVmwCtrlSubmit, &p); }
 	};
 #endif

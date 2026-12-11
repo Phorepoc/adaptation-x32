@@ -561,6 +561,19 @@ TInt DVmwSvgaChannel::DoCreate(TInt, const TDesC8*, const TVersion& aVer)
 	return r;
 	}
 
+// the shared-surface table (EVmwCtrlExportSurface / ImportSurface; under the device lock)
+struct TShareEntry { TInt iToken; DVmwSvgaChannel* iOwner; TVmwShare iShare; };
+const TInt KMaxShares = 64;
+static TShareEntry TheShares[KMaxShares];
+static TInt TheNextToken = 1;
+
+static void DropShares(DVmwSvgaChannel* aOwner)
+	{
+	for (TInt i = 0; i < KMaxShares; ++i)
+		if (TheShares[i].iOwner == aOwner)
+			TheShares[i].iOwner = NULL;
+	}
+
 DVmwSvgaChannel::~DVmwSvgaChannel()
 	{
 	TVmwSvga* s = TheSvga;
@@ -591,6 +604,7 @@ DVmwSvgaChannel::~DVmwSvgaChannel()
 				delete iMobs[i];
 				++nMob;
 				}
+		DropShares(this);						// its surfaces are gone: so are their shares
 		s->iSlots &= ~(1u << iSlot);
 		Kern::MutexSignal(*s->iLock);
 		Kern::Printf("[svga] channel slot %d closed: %d contexts, %d surfaces, %d MOBs destroyed (device: %u command buffers, %u ticks slept)", iSlot, iCtxHigh, iSurfHigh, nMob, s->iCbs, s->iCbSleeps);
@@ -647,6 +661,67 @@ TInt DVmwSvgaChannel::Request(TInt aReqNo, TAny* a1, TAny*)
 			s.FifoWrite(full, 5);
 			}
 		return s.iScanout;
+		}
+	case EVmwCtrlExportSurface:
+	case EVmwCtrlImportSurface:
+		{
+		TVmwShare sh;
+		TPckg<TVmwShare> p(sh);
+		TInt r = Kern::ThreadDesRead(t, a1, p, 0, KChunkShiftBy0);
+		if (r != KErrNone)
+			return r;
+		NKern::ThreadEnterCS();
+		Kern::MutexWait(*s.iLock);
+		if (aReqNo == EVmwCtrlExportSurface)
+			{
+			// only one of the caller's own surfaces
+			if (sh.iSid < SurfBase() || sh.iSid >= SurfBase() + (TUint32)KSurfsPerSlot || !sh.iWidth || !sh.iHeight)
+				r = KErrArgument;
+			else
+				{
+				r = KErrOverflow;
+				for (TInt i = 0; i < KMaxShares; ++i)
+					if (!TheShares[i].iOwner)
+						{
+						TheShares[i].iOwner = this;
+						TheShares[i].iToken = sh.iToken = TheNextToken++;
+						TheShares[i].iShare = sh;
+						r = KErrNone;
+						break;
+						}
+				}
+			}
+		else
+			{
+			r = KErrNotFound;
+			for (TInt i = 0; i < KMaxShares; ++i)
+				if (TheShares[i].iOwner && TheShares[i].iToken == sh.iToken)
+					{
+					sh = TheShares[i].iShare;
+					r = KErrNone;
+					break;
+					}
+			}
+		Kern::MutexSignal(*s.iLock);
+		NKern::ThreadLeaveCS();
+		if (r == KErrNone)
+			r = Kern::ThreadDesWrite(t, a1, p, 0, KChunkShiftBy0, NULL);
+		return r;
+		}
+	case EVmwCtrlUnexportSurface:
+		{
+		NKern::ThreadEnterCS();
+		Kern::MutexWait(*s.iLock);
+		TInt r = KErrNotFound;
+		for (TInt i = 0; i < KMaxShares; ++i)
+			if (TheShares[i].iOwner == this && TheShares[i].iToken == (TInt)(TLinAddr)a1)
+				{
+				TheShares[i].iOwner = NULL;
+				r = KErrNone;
+				}
+		Kern::MutexSignal(*s.iLock);
+		NKern::ThreadLeaveCS();
+		return r;
 		}
 	case EVmwCtrlGetDevCaps:
 		{
