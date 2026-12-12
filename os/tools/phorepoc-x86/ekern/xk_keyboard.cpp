@@ -54,6 +54,7 @@ static const TInt KAbsPollMs = 20;
 static const TInt KAbsIrqPollMs = 500;		// X4.43: with the VMMDev interrupt working
 
 extern TInt X64Scale, X64ScreenOx, X64ScreenOy, X64FbW, X64FbH;	// xk_display.cpp (X4.35)
+void X64DisplayKick();								// xk_display.cpp: an input event -> a display pass now
 extern void X64SetCursorPos(TInt aX, TInt aY);		// xk_display.cpp: the software cursor (X4.33)
 
 class DPcI8042
@@ -245,6 +246,8 @@ TBool DPcI8042::Flush()
 	TInt done = 0;
 	while (done < iOutCount && Kern::AddEvent(iOut[done]) == KErrNone)
 		++done;
+	if (done)
+		X64DisplayKick();					// the screen answers at once (xk_display.cpp)
 	for (TInt i=done; i<iOutCount; ++i)
 		iOut[i-done] = iOut[i];
 	iOutCount -= done;

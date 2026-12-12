@@ -16,6 +16,7 @@
 #include "xk_pci.h"
 #include "xk_dwi2c.h"
 #include "xk_gt9xx.h"
+void X64DisplayKick();				// xk_display.cpp: an input event -> a display pass now
 
 // the screen the OS draws (make_ekern.sh SCREEN=WxH)
 #ifndef XK_SCREEN_W
@@ -62,6 +63,7 @@ void DI2cTouch::Poll()
 			Gt9xx::ToScreen(iDev, p[0], XK_TOUCH_ROTATE, iW, iH, x, y);
 			e.Set(iDown ? TRawEvent::EPointerMove : TRawEvent::EButton1Down, x, y, 0);
 			Kern::AddEvent(e);
+			X64DisplayKick();
 			iDown = ETrue;
 			}
 		else if (iDown)

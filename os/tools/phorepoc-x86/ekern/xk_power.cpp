@@ -23,6 +23,7 @@
 #include <assp.h>
 #include "xk_board.h"
 #include "xk_interrupt.h"
+void X64DisplayKick();				// xk_display.cpp: an input event -> a display pass now
 
 static inline void Outb(TUint16 aPort, TUint8 aVal)
 	{ __asm__ __volatile__("out dx, al" : : "d"(aPort), "a"(aVal)); }
@@ -170,6 +171,7 @@ void TX64PowerButton::PressDfc(TAny* aPtr)
 	TRawEvent e;
 	e.Set(TRawEvent::EKeyDown, EStdKeyDevice2);
 	Kern::AddEvent(e);
+	X64DisplayKick();
 	Kern::Printf("[power] power button -> power key held %d ms (SysAp: switch off)", KPowerKeyHoldMs);
 	b.iRelease.OneShot(NKern::TimerTicks(KPowerKeyHoldMs));
 	}

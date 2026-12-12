@@ -288,6 +288,12 @@ static void Bandwidth(const char* aWhat, volatile TUint32* aBuf, TInt aBytes, TI
 // case there is). Per row, the first..last differing 32-bit word span is copied. The cost is two RAM
 // scans of the screen per flush.
 static const TInt KFlushMs = 20;
+// A still screen is polled less: after KFlushIdleAfter passes that changed nothing (1 s) the pass runs every
+// KFlushIdleMs. Any change found goes back to KFlushMs at once, and every input event (X64DisplayKick: key, pointer,
+// touch, power button) asks for a pass now -- what a touch or a key draws is never held to the slow interval. Idle, the
+// 50 Hz scans of the whole shadow (two RAM passes each) were most of the guest's idle work.
+static const TInt KFlushIdleMs = 100, KFlushIdleAfter = 50;
+static TInt TheStillPasses;
 static const TInt KRowBufWords = 4096;		// one shadow row (the widest screen: 2048 pixels, rotated 4096)
 static TUint32 TheRowBuf[KRowBufWords];
 static DPlatChunkHw* TheScreenChunk;		// user-RW, cached: what the HAL hands out in shadow mode
@@ -593,6 +599,10 @@ static void FlushDfcFn(TAny*)
 	SendDirty();													// SVGA: tell the host what this pass wrote (the cursor included)
 	if (TheFlushedRows != rowsBefore)
 		FrameRecord();
+	if (TheFlushedRows != rowsBefore || moved)
+		TheStillPasses = 0;
+	else if (TheStillPasses < KFlushIdleAfter)
+		++TheStillPasses;
 	++TheFlushes;
 	static TUint32 printedFrames;
 	if (TheFlushes % 250 == 0 && TheFrames != printedFrames)		// every 5 s, only while the screen changes
@@ -600,7 +610,17 @@ static void FlushDfcFn(TAny*)
 		printedFrames = TheFrames;
 		Kern::Printf("[EKERN][mon] disp frames=%u white-flashes=%u", TheFrames, TheWhiteFlashes);
 		}
-	TheFlushTimer.OneShot(NKern::TimerTicks(KFlushMs));
+	TheFlushTimer.OneShot(NKern::TimerTicks(TheStillPasses >= KFlushIdleAfter ? KFlushIdleMs : KFlushMs));
+	}
+
+// an input event (xk_keyboard.cpp, xk_i2ctouch.cpp, xk_power.cpp; thread context): back to the fast passes, the next one now
+void X64DisplayKick()
+	{
+	if (!TheScreen || TheStillPasses < KFlushIdleAfter)
+		return;
+	TheStillPasses = 0;
+	TheFlushTimer.Cancel();
+	TheFlushTimer.OneShot(1);
 	}
 
 static TInt StartShadow()
