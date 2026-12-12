@@ -425,6 +425,12 @@ static void FindPowerOff(TUint32 aInfo, TInt* aSp)
 		aSp[KX64SuperPm1Evt] = (TInt)((*(const TUint32*)(t+56) & 0xFFFF) | (TUint32)t[88] << 16);
 		aSp[KX64SuperSci] = (TInt)(*(const TUint16*)(t+46) | (TUint32)t[52] << 16);
 		aSp[KX64SuperSmiCmd] = (TInt)*(const TUint32*)(t+48);
+		// the PM timer: PM_TMR_BLK [76] (I/O port), PM_TMR_LEN [91] = 4; FLAGS [112] bit 8 = TMR_VAL_EXT (32-bit counter)
+		{
+		const TUint32 tmr = *(const TUint32*)(t+76) & 0xFFFF, evt = *(const TUint32*)(t+56) & 0xFFFF;
+		if (tmr > evt && tmr - evt <= KX64PmTmrOffMask && t[91] == 4)
+			aSp[KX64SuperPm1Evt] |= (TInt)(((tmr - evt) << KX64PmTmrOffShift) | (((*(const TUint32*)(t+112) >> 8) & 1) ? KX64PmTmr32 : 0));
+		}
 		TUint32 pm1a = *(const TUint32*)(t+64), pm1b = *(const TUint32*)(t+68);
 		const TUint8* dsdt = (const TUint8*)*(const TUint32*)(t+40);
 		if (!pm1a || !dsdt || *(const TUint32*)dsdt != 0x54445344u)	// "DSDT"

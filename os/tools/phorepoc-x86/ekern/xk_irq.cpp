@@ -15,6 +15,7 @@
 
 #include <x86_mem.h>
 #include "xk_interrupt.h"
+#include "xk_board.h"
 
 extern "C" TSubScheduler& SubScheduler();					// x64s_ncutils.cpp
 extern "C" void generic_ipi_isr(TSubScheduler* aS);			// nkernsmp/nkern.cpp
@@ -57,6 +58,35 @@ TBool X64_DebugNmi = XK_DEBUG_NMI;		// make_ekern.sh NMI=1: the SMP watchdog NMI
 // when built NMI=1 (make_ekern.sh), NMI it so the early-trap reporter prints WHERE -- that halts the
 // machine, so it is opt-in.
 static volatile TUint32 CpuTicks[KMaxCpus];
+// An idle AP stops its local-APIC timer (NKIdle, x64s_ncutils.cpp): its tick only ages the running thread's timeslice
+// and feeds this watchdog, and an idle CPU has neither to do; IPIs and device interrupts still wake it. Without this
+// every vCPU took 1000 timer exits a second while idle (VirtualBox: ~15 % of a host core per idle vCPU). Cpu 0 keeps
+// its tick: it drives NTimerQ.
+static volatile TUint8 ApTickStopped[KMaxCpus];
+// Cpu 0 with every CPU idle sleeps until its next nanokernel timer is due (NTimerQ::IdleTime, at most KMaxIdleMs) on a
+// one-shot local-APIC timer. The first interrupt on cpu 0 after that (the one-shot, an IPI, a device) runs the skipped
+// ticks through SystemTick in interrupt context, before any reschedule, and puts the periodic tick back
+// (X64_Cpu0WakeTicks). Time is measured in the local-APIC timer's own counts, NOT the TSC: in VirtualBox the TSC does
+// not advance with a halted vCPU (2026-12-11 probe: 13 ms by the timer, 1 ms by the TSC). The part of a period left
+// over is carried (Cpu0Carry), so the tick count does not drift. Cpu0Tickless keeps the stale-tick rescue out of the way.
+static volatile TBool Cpu0Tickless;
+static TUint32 Cpu0Phase;		// counts since the last tick run, at the sleep
+static TUint32 Cpu0SleepCounts;	// the one-shot's initial count
+static TUint32 Cpu0Carry;		// counts past the last tick run (the periodic restart's phase offset)
+static void Cpu0WakeTicks(TSubScheduler& aSS, TBool aExpired);
+const TInt KMaxIdleMs = 100;
+// ... and with an ACPI PM timer (xboot.cpp: the KX64SuperPm1Evt word's top byte) the sleep is measured on it instead: VirtualBox delivers the
+// local-APIC timer late across a halt AND its count lags, so a sleep counted in timer counts lost ~11 % of real time
+// (2026-12-11, heartbeats vs the host clock). The PM timer runs from the host clock. Units: PM counts x 1000, so one
+// 1 ms tick = KPmHz; Cpu0CarryPm carries what is left past the last tick boundary.
+const TUint64 KPmHz = 3579545;
+static TUint16 PmTmrPort;				// 0 = none: the local-APIC count measures the sleep
+static TUint32 PmTmrMask;				// 24- or 32-bit counter
+static TBool PmTmrLooked;
+static TUint32 Cpu0PmStart;
+static TUint64 Cpu0PhasePm, Cpu0CarryPm;
+static TBool SwallowTimerIrq;			// PM mode: a sleep-timer interrupt still pending at a wake by another interrupt (counted)
+static inline TUint32 PmTmrRead()		{ TUint32 v; asm volatile("in eax, dx" : "=a"(v) : "d"(PmTmrPort)); return v & PmTmrMask; }
 static void SmpWatchdog(TSubScheduler& aSS)
 	{
 	static TUint32 lastSeen[KMaxCpus], stalled[KMaxCpus], fired[KMaxCpus];
@@ -66,6 +96,8 @@ static void SmpWatchdog(TSubScheduler& aSS)
 	if (ncpus < 2 || !TimerQReady)
 		return;
 	const TInt v = (me+1) % ncpus;				// my neighbour
+	if (ApTickStopped[v])						// asleep in NKIdle with its timer stopped: not stuck
+		{ lastSeen[me] = CpuTicks[v]; stalled[me] = 0; return; }
 	if (CpuTicks[v] != lastSeen[me])
 		{ lastSeen[me] = CpuTicks[v]; stalled[me] = 0; return; }
 	if (fired[v] || ++stalled[me] < 3000)
@@ -363,14 +395,14 @@ static void StaleTickCheck()
 	if (!TimerQReady || !X64_TscPerMs)
 		return;
 	const TUint64 now = Rdtsc();
-	if (now - Tick0Tsc < 3ull * X64_TscPerMs || now - RescueKickTsc < X64_TscPerMs)
+	if (Cpu0Tickless || now - Tick0Tsc < 3ull * X64_TscPerMs || now - RescueKickTsc < X64_TscPerMs)
 		return;
 	RescueKickTsc = now;
 	send_resched_ipis(1u);
 	}
 static void StaleTickRescue(TSubScheduler& aSS)		// cpu 0, in its reschedule-IPI handler
 	{
-	if (aSS.iCpuNum != 0 || !TimerQReady || !X64_TscPerMs)
+	if (aSS.iCpuNum != 0 || !TimerQReady || !X64_TscPerMs || Cpu0Tickless)
 		return;
 	TUint64 missed = (Rdtsc() - Tick0Tsc) / X64_TscPerMs;
 	if (missed < 3)
@@ -410,10 +442,16 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 	++ss.iSSX.iIrqNestCount;				// -1 = not in an ISR
 	++ss.iSSX.iIrqCount;
 
+	TBool caughtUp = EFalse;
+	if (Cpu0Tickless && ss.iCpuNum == 0)	// cpu 0's first interrupt since a tickless sleep: the skipped ticks first
+		{ Cpu0WakeTicks(ss, vec == KVecTimer); caughtUp = ETrue; }
 	if (vec == KVecTimer)
 		{
 		LapicWr(0xB0, 0);					// EOI first: a reschedule below may not return for a long time
-		SystemTick(ss);
+		if (!caughtUp && SwallowTimerIrq && ss.iCpuNum == 0)
+			{ SwallowTimerIrq = EFalse; caughtUp = ETrue; }
+		if (!caughtUp)						// (the one-shot's expiry is counted by the catch-up)
+			SystemTick(ss);
 		}
 	else if (vec == RESCHED_IPI_VECTOR)
 		{
@@ -527,6 +565,111 @@ extern "C" TUint32 X64_NanoWaitCalibration()
 					(TInt)((t1-t0)/1000), (TInt)((t2-t1)/1000), acc & 1);
 	}
 	return (TUint32)ps;
+	}
+
+extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle)	// NKIdle, interrupts off
+	{
+	if (!LapicCountsPerMs)
+		return;
+	if (aCpu != 0)
+		{
+		ApTickStopped[aCpu] = 1;
+		LapicWr(0x380, 0);					// initial count 0 stops the timer
+		return;
+		}
+	if (aOthersNotIdle || !TimerQReady || !X64_TscPerMs)
+		return;								// another CPU is busy: cpu 0 keeps ticking for it
+	TInt n = NTimerQ::IdleTime();			// ticks before the next expiry (may be pessimistic)
+	if (n < 3)
+		return;
+	if (n > KMaxIdleMs + 1)
+		n = KMaxIdleMs + 1;
+	TUint32 cur = LapicRd(0x390);			// the periodic count still to go in this period
+	if (cur > LapicCountsPerMs)
+		cur = LapicCountsPerMs;
+	if (!PmTmrLooked)
+		{
+		PmTmrLooked = ETrue;
+		const TUint32 w = (TUint32)Kern::SuperPage().iReserved[KX64SuperPm1Evt];
+		if (const TUint32 off = (w >> KX64PmTmrOffShift) & KX64PmTmrOffMask)
+			{ PmTmrPort = (TUint16)((w & 0xFFFF) + off); PmTmrMask = (w & KX64PmTmr32) ? 0xFFFFFFFFu : 0x00FFFFFFu; }
+		}
+	Cpu0Phase = (LapicCountsPerMs - cur) + Cpu0Carry;
+	Cpu0PhasePm = (TUint64)(LapicCountsPerMs - cur) * KPmHz / LapicCountsPerMs;
+	__atomic_store_n(&Cpu0Tickless, ETrue, __ATOMIC_SEQ_CST);
+	if (__atomic_load_n(&TheScheduler.iCpusNotIdle, __ATOMIC_SEQ_CST) & ~1u)
+		{	// an AP left idle after DoIdle looked: it may have missed the flag (X64_IdleKickCpu0) -- keep ticking
+		__atomic_store_n(&Cpu0Tickless, EFalse, __ATOMIC_SEQ_CST);
+		return;
+		}
+	LapicWr(0x320, KVecTimer | (1u<<17));	// periodic with the sleep as its period: a late expiry is then measurable
+	Cpu0SleepCounts = LapicCountsPerMs * (TUint32)(n - 1);
+	if (PmTmrPort)
+		Cpu0PmStart = PmTmrRead();
+	LapicWr(0x380, Cpu0SleepCounts);
+	// a 1 ms tick due before the switch has its interrupt pending now (the sleep timer has only just started): its
+	// boundary is not counted, and taken as the sleep's expiry it would add a whole sleep -- keep ticking instead
+	// (with the PM timer there is no such risk -- it measures what really passed -- so the sleep goes ahead: the
+	// pending tick wakes cpu 0 at once and is counted exactly; restarting the period here lost its elapsed part)
+	if (!PmTmrPort && (LapicRd(0x200 + (KVecTimer >> 5) * 0x10) & (1u << (KVecTimer & 31))))
+		{
+		LapicWr(0x380, LapicCountsPerMs);
+		__atomic_store_n(&Cpu0Tickless, EFalse, __ATOMIC_SEQ_CST);
+		}
+	}
+
+// An AP that has just marked itself not idle (DoIdle): with cpu 0 asleep the timer queue stands, so wake it -- a timer
+// this CPU's thread sets is then not held up to KMaxIdleMs. (Pairs with the re-check in X64_IdleTickStop.)
+extern "C" void X64_IdleKickCpu0()
+	{
+	if (__atomic_load_n(&Cpu0Tickless, __ATOMIC_SEQ_CST))
+		send_resched_ipis(1u);
+	}
+
+// Cpu 0, interrupts off, Cpu0Tickless: the first interrupt since the sleep (X64_Trap) or NKIdle after the wake
+static void Cpu0WakeTicks(TSubScheduler& aSS, TBool aExpired)
+	{
+	// the sleep timer is periodic with the sleep as its period: after the expiry it already counts the next period, so a
+	// late delivery (VirtualBox, after a halt) shows in the count; woken before the expiry, the count says how far it got
+	TUint32 left = LapicRd(0x390);
+	if (left > Cpu0SleepCounts)
+		left = Cpu0SleepCounts;
+	if (!aExpired && (LapicRd(0x200 + (KVecTimer >> 5) * 0x10) & (1u << (KVecTimer & 31))))
+		aExpired = ETrue;					// it expired too, its interrupt still pending (counted here: rarely +1 tick)
+	LapicWr(0x320, KVecTimer | (1u<<17));	// the 1 ms tick again, a period starting now
+	LapicWr(0x380, LapicCountsPerMs);
+	const TUint32 slept = (aExpired ? Cpu0SleepCounts : 0) + (Cpu0SleepCounts - left);
+	TUint64 t = (TUint64)Cpu0Phase + slept;
+	TUint32 due = (TUint32)(t / LapicCountsPerMs);
+	Cpu0Carry = (TUint32)(t % LapicCountsPerMs);
+	if (PmTmrPort)							// the host clock's word on how long the sleep took
+		{
+		const TUint64 pm = Cpu0PhasePm + Cpu0CarryPm + (TUint64)((PmTmrRead() - Cpu0PmStart) & PmTmrMask) * 1000;
+		due = (TUint32)(pm / KPmHz);
+		Cpu0CarryPm = pm % KPmHz;
+		Cpu0Carry = 0;
+		if (aExpired && LapicRd(0x200 + (KVecTimer >> 5) * 0x10) & (1u << (KVecTimer & 31)))
+			SwallowTimerIrq = ETrue;		// woken by another interrupt with the expiry pending: it must not tick again
+		}
+	__atomic_store_n(&Cpu0Tickless, EFalse, __ATOMIC_SEQ_CST);
+	if (due > 1000)
+		due = 1000;
+	for (TUint32 i = 0; i < due; ++i)
+		SystemTick(aSS);
+	}
+
+extern "C" void X64_IdleTickStart(TInt aCpu)	// NKIdle after the wake, interrupts off
+	{
+	if (aCpu != 0)
+		{
+		if (!ApTickStopped[aCpu])
+			return;
+		LapicWr(0x380, LapicCountsPerMs);	// periodic again from a full period
+		ApTickStopped[aCpu] = 0;
+		return;
+		}
+	if (Cpu0Tickless)						// (normally the waking interrupt has done it already)
+		Cpu0WakeTicks(SubScheduler(), EFalse);
 	}
 
 extern "C" void X64_StartApTick()

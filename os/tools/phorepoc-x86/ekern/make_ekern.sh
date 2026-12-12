@@ -50,8 +50,8 @@ grep -q "0 FAIL" "$OUT/census.log" || { grep -E "FAIL" "$OUT/census.log" | head;
 grep -q "^  FAIL " "$OUT/census.log" && { grep -A3 "^  FAIL " "$OUT/census.log" | head -12; exit 1; }
 mv "$KSTAMP.new" "$KSTAMP"
 fi
-# the only symbols the kernel objects may still want are the ones xk_entry.cpp (and xk_threaddump.cpp: X64_CrashWho, X64_CrashEnd) supply; xk_irq.cpp: PushExcInfoOnUserStack
-if grep -v -x -e "DebugOutputChar(unsigned int)" -e "KPrintf(char const\*, ...)" -e __code_base -e __utext_base -e X64_CrashWho -e X64_CrashEnd -e "PushExcInfoOnUserStack(TX86ExcInfo\*, int)" $KOUT/ekern-census-flexible/undefined.txt | grep -q .; then
+# the only symbols the kernel objects may still want are the ones xk_entry.cpp (and xk_threaddump.cpp: X64_CrashWho, X64_CrashEnd) supply; xk_irq.cpp: PushExcInfoOnUserStack; xk_irq.cpp: X64_IdleTickStop/Start, X64_IdleKickCpu0 (x64s_ncutils.cpp idle)
+if grep -v -x -e "DebugOutputChar(unsigned int)" -e "KPrintf(char const\*, ...)" -e __code_base -e __utext_base -e X64_CrashWho -e X64_CrashEnd -e X64_IdleTickStop -e X64_IdleTickStart -e X64_IdleKickCpu0 -e "PushExcInfoOnUserStack(TX86ExcInfo\*, int)" $KOUT/ekern-census-flexible/undefined.txt | grep -q .; then
   echo "unexpected undefined symbols:"; head -20 $KOUT/ekern-census-flexible/undefined.txt; exit 1
 fi
 KOBJ=$KOUT/ekern-census-flexible/obj

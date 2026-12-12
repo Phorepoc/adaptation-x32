@@ -145,7 +145,89 @@ EXPORT_C TUint32 NKern::CpuTimeMeasFreq()
     }
 
 /* --- Idle ------------------------------------------------------------------- */
-EXPORT_C void NKern::DoIdle()
+/* The idle protocol, as the 2010 nkernsmp NKern::DoIdle (until 2026-12-01 a bare "sti; hlt": no CPU was ever marked
+ * idle, so idle DFCs never ran and a board idle handler was never called). The 2010 x86 version marks the CPU busy
+ * again in its IRQ entry (vectors.cia "lock or iCpusNotIdle"); this port's IRQ entry does not, so the mark is made
+ * after the wake as the 2010 ARM version does (nkernsmp/arm/ncutils.cpp; the arm64 sibling is the same code).
+ * No core retirement: the 2010 x86 kernel has none either. Entered and left with interrupts on. */
+extern "C" SCpuIdleHandler CpuIdleHandler;			/* x64s_ncsched.cpp */
+extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle);		/* xk_irq.cpp */
+extern "C" void X64_IdleTickStart(TInt aCpu);
+extern "C" void X64_IdleKickCpu0();
+
+EXPORT_C SCpuIdleHandler* NKern::CpuIdleHandler()
     {
-    __asm__ __volatile__("sti; hlt" : : : "memory");
+    return &::CpuIdleHandler;
+    }
+
+/* the board's idle handler, else halt until an interrupt (sti's one-instruction shadow: no wake-up is lost between
+   the sti and the hlt); left with interrupts off, as the ARM NKIdle. The postamble stage never sleeps. */
+extern "C" void NKIdle(TUint32 aStage)
+    {
+    SCpuIdleHandler* cih = &::CpuIdleHandler;
+    if (cih->iHandler)
+        (*cih->iHandler)(cih->iPtr, aStage, SubScheduler().iUncached);
+    else if (!(aStage & SCpuIdleHandler::EPostamble))
+        {   /* an AP sleeps with its local-APIC timer stopped; cpu 0, with every CPU idle, until its next timer is due
+               (xk_irq.cpp X64_IdleTickStop: aStage = the other CPUs not idle) */
+        const TInt cpu = SubScheduler().iCpuNum;
+        X64_IdleTickStop(cpu, aStage);
+        __asm__ __volatile__("sti; hlt; cli" : : : "memory");
+        X64_IdleTickStart(cpu);
+        }
+    }
+
+void NKern::DoIdle()
+    {
+    TScheduler& s = TheScheduler;
+    TSubScheduler& ss = SubScheduler();	// OK since idle thread is locked to CPU
+    TUint32 m = ss.iCpuMask;
+
+    s.iIdleSpinLock.LockIrq();	// don't allow any more idle DFCs for now
+    TUint32 orig_cpus_not_idle = __e32_atomic_and_ord32(&s.iCpusNotIdle, ~m);
+    if (orig_cpus_not_idle == m)
+        {
+        // all CPUs idle
+        if (!s.iIdleDfcs.IsEmpty())
+            {
+            __e32_atomic_ior_ord32(&s.iCpusNotIdle, m);		// we aren't idle after all
+            s.iIdleGeneration ^= 1;
+            ++s.iIdleGenerationCount;
+            s.iIdleSpillCpu = (TUint8)ss.iCpuNum;
+            ss.iDfcs.MoveFrom(&s.iIdleDfcs);
+            ss.iDfcPendingFlag = 1;
+            s.iIdleSpinLock.UnlockIrq();
+            NKern::Lock();
+            NKern::Unlock();	// process idle DFCs here
+            return;
+            }
+        }
+    if (ss.iCurrentThread->iSavedSP)
+        {
+        // rescheduled between entry to NKern::Idle() and here
+        // go round again to see if any more threads to pull from other CPUs
+        __e32_atomic_ior_ord32(&s.iCpusNotIdle, m);	// we aren't idle after all
+        s.iIdleSpinLock.UnlockIrq();
+        return;
+        }
+    TUint32 arg = orig_cpus_not_idle & ~m;
+    if (arg == 0)
+        s.AllCpusIdle();
+    s.iIdleSpinLock.UnlockOnly();	// leave interrupts disabled
+
+    NKIdle(arg);
+
+    // interrupts have not been reenabled
+    s.iIdleSpinLock.LockOnly();
+    TUint32 ci = __e32_atomic_ior_ord32(&s.iCpusNotIdle, m);
+    if (ss.iCpuNum != 0)
+        X64_IdleKickCpu0();     /* xk_irq.cpp: cpu 0 may be asleep with the timer queue standing */
+    if (::CpuIdleHandler.iPostambleRequired)
+        {
+        ::CpuIdleHandler.iPostambleRequired = FALSE;
+        NKIdle(ci|m|SCpuIdleHandler::EPostamble);
+        }
+    if (ci == 0)
+        s.FirstBackFromIdle();
+    s.iIdleSpinLock.UnlockIrq();	// reenables interrupts
     }

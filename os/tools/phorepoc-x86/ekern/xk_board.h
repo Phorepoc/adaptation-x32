@@ -35,5 +35,12 @@ const TInt KX64SuperSmiCmd   = 13;
 const TInt KX64SuperPm1a     = 14;
 const TInt KX64SuperPm1b     = 15;
 const TUint32 KX64AcpiValid  = 0x80000000u;
+// the ACPI PM timer (3.579545 MHz, kept by the host clock under every hypervisor), packed into the KX64SuperPm1Evt word
+// (every super-page word is taken on this kernel): bits 24-30 = PM_TMR_BLK - PM1a_EVT_BLK (1..127; 0 = none -- the timer
+// sits a few bytes after the event block on every PC chipset), bit 31 = it counts 32 bits (FADT TMR_VAL_EXT; else 24).
+// Tickless cpu 0 measures its sleep with it (xk_irq.cpp).
+const TUint32 KX64PmTmrOffShift = 24;
+const TUint32 KX64PmTmrOffMask  = 0x7F;
+const TUint32 KX64PmTmr32       = 0x80000000u;
 
 #endif
