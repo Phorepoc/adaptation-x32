@@ -14,6 +14,7 @@
 //     NKern::TimesliceTicks with iTimerMax = 1000/s, see xk_entry.cpp TheVib).
 
 #include <x86_mem.h>
+#include <assp.h>			// Interrupt::AddTimingEntropy
 #include "xk_interrupt.h"
 #include "xk_board.h"
 
@@ -467,7 +468,12 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 		++X64_IpiCount[1];
 		}
 	else if (vec >= KX64VecIrqBase && vec < KX64VecIrqBase + KX64MaxGsi)
+		{
+		// the kernel's random generator (Math::Random, /dev/random) is seeded only from what the variant gives it:
+		// the time of each device interrupt, 1 bit per sample (srandombuff.cpp; free once seeded). The tick is left out.
+		Interrupt::AddTimingEntropy();
 		NKern::Interrupt(vec - KX64VecIrqBase);	// IOAPIC pin: NIrq::HwIsr runs the handlers and EOIs (X4.21)
+		}
 	else if (vec != KVecSpurious && vec != SPURIOUS_INTERRUPT_VECTOR)
 		LapicWr(0xB0, 0);					// TRANSFERRED_IRQ_VECTOR etc.: the tail below runs the events
 
