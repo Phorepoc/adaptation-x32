@@ -1542,9 +1542,9 @@ public:
 			}
 		else
 			{
-			TheHda->iRxPdd = this;
 			if (!TheHda->iHasIn)
-				return KErrNone;
+				return KErrNotSupported;					// no input path on this codec: the recording fails at its start
+			TheHda->iRxPdd = this;
 			TheHda->RxStart();
 			}
 		return KErrNone;
@@ -1554,10 +1554,7 @@ public:
 		if (iUnit == KSoundScTxUnit0)
 			return TheHda->TxWrite(aId, (const TUint8*)aLin, aBytes);
 		if (!TheHda->iHasIn)
-			{
-			Ldd()->RecordCallback(aId, KErrNone, 0);	// no input path on this codec: nothing recorded
-			return KErrNone;
-			}
+			return KErrNotSupported;						// (never a callback from in here: the LDD faults on it)
 		return TheHda->RxQueue(aId, (TUint8*)aLin, aBytes);
 		}
 	virtual void StopTransfer()

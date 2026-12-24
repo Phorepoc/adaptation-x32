@@ -12,9 +12,9 @@
 // entry with IOC, and a completion DFC -- the PCI interrupt, with a 10 ms timer as the safety net -- reports every
 // entry the engine has moved past with PlayCallback.
 // Format: 16-bit little-endian stereo only (AC'97's native PCM out); the rate through Variable Rate Audio (VRA).
-// mdasoundadapter (RMdaDevSound) converts mono and rates itself. The record unit (4) exists because
-// mdasoundadapter opens both units and fails if either is missing; it accepts buffers and returns them silent-free
-// (no capture path yet).
+// mdasoundadapter (RMdaDevSound) converts mono and rates itself. The record unit (4) is the PCM-in engine: the same box of
+// registers at 0x00, its own list, the microphone as the source, the rate through the ADC's rate register; every piece the LDD
+// hands over becomes a list entry the engine fills.
 //
 // SOUND_TEST=1 (make_ekern): a boot self-test plays a 1 s 440 Hz sine straight through the engine, before any LDD
 // -- with QEMU's `-audiodev wav` the result lands in a .wav file the host can check.
@@ -34,10 +34,12 @@ static inline void Outl(TUint16 p, TUint32 v)	{ asm volatile("out dx, eax" : : "
 
 // NAM (mixer) registers
 static const TUint16 KNamReset = 0x00, KNamMaster = 0x02, KNamPcmOut = 0x18, KNamExtId = 0x28, KNamExtCtrl = 0x2A,
-					 KNamFrontRate = 0x2C;
+					 KNamFrontRate = 0x2C, KNamRecSelect = 0x1A, KNamRecGain = 0x1C, KNamAdcRate = 0x32;
 // NABM: the PCM-out box at 0x10 + the global registers
 static const TUint16 KPoBdbar = 0x10, KPoCiv = 0x14, KPoLvi = 0x15, KPoSr = 0x16, KPoCr = 0x1B, KGlobCnt = 0x2C,
 					 KGlobSta = 0x30;
+// the PCM-in box at 0x00
+static const TUint16 KPiBdbar = 0x00, KPiCiv = 0x04, KPiLvi = 0x05, KPiSr = 0x06, KPiPicb = 0x08, KPiCr = 0x0B;
 static const TUint8 KCrRpbm = 0x01, KCrRr = 0x02, KCrLvbie = 0x04, KCrIoce = 0x10;
 static const TUint16 KSrDch = 0x01, KSrLvbci = 0x04, KSrBcis = 0x08, KSrFifoe = 0x10;
 static const TUint16 KBdIoc = 0x8000;
@@ -65,6 +67,14 @@ public:
 	static void DoneDfcFn(TAny* aPtr);
 	static void PollFn(TAny* aPtr);
 	void SelfTest();
+	// recording (PCM-in)
+	void RxReset();
+	TInt RxSetRate(TInt aHz);
+	TInt RxQueue(TPhysAddr aPhys, TInt aBytes, TUint aId);
+	void RxStart();
+	TInt RxStop();											// -> the bytes already in the entry being filled
+	static void RxDfcFn(TAny* aPtr);
+	static void RxPollFn(TAny* aPtr);
 public:
 	TUint16 iNam, iNabm;
 	TInt iDev;
@@ -78,10 +88,20 @@ public:
 	TBool iRunPending;										// Start() came before the first buffer (audio U5)
 	TInt iRate;
 	DAc97Pdd* iTxPdd;										// the play channel bound to the engine (or NULL)
+	TPhysAddr iRxBdlPhys;									// the record list: the second half of the page
+	volatile SBd* iRxBdl;
+	TUint iRxIds[KBdN];
+	TInt iRxBytes[KBdN];
+	TInt iRxHead, iRxCount;
+	TBool iRxOn, iRxRunPending;
+	TInt64 iRxTotal;										// bytes delivered since RxStart (the log line)
+	DAc97Pdd* iRxPdd;
 	TDynamicDfcQue* iDfcQ;
 	TDfc iDoneDfc;
 	NTimer iPoll;
-	TAc97() : iDoneDfc(DoneDfcFn, this, 1), iPoll(PollFn, this) {}
+	TDfc iRxDfc;
+	NTimer iRxPoll;
+	TAc97() : iDoneDfc(DoneDfcFn, this, 1), iPoll(PollFn, this), iRxDfc(RxDfcFn, this, 1), iRxPoll(RxPollFn, this) {}
 	};
 
 static TAc97* TheAc97;
@@ -112,6 +132,8 @@ TInt TAc97::Init()
 	Outw(iNam + KNamReset, 0);
 	Outw(iNam + KNamMaster, 0x0000);						// 0 dB, unmuted
 	Outw(iNam + KNamPcmOut, 0x0808);						// 0 dB, unmuted
+	Outw(iNam + KNamRecSelect, 0x0000);						// record from the microphone, both channels
+	Outw(iNam + KNamRecGain, 0x0000);						// 0 dB, unmuted
 	if (Inw(iNam + KNamExtId) & 1)							// VRA
 		Outw(iNam + KNamExtCtrl, Inw(iNam + KNamExtCtrl) | 1);
 	SetRate(48000);
@@ -125,12 +147,16 @@ TInt TAc97::Init()
 		return r;
 	iBdl = (volatile SBd*)ch->LinearAddress();
 	memclr((TAny*)iBdl, 0x1000);
+	iRxBdl = iBdl + 256;
+	iRxBdlPhys = iBdlPhys + 256 * sizeof(SBd);
 	Reset();
+	RxReset();
 	_LIT(KAudioDfc, "AC97 DFC");
 	r = Kern::DynamicDfcQCreate(iDfcQ, 27, KAudioDfc);
 	if (r != KErrNone)
 		return r;
 	iDoneDfc.SetDfcQ(iDfcQ);
+	iRxDfc.SetDfcQ(iDfcQ);
 	const TInt line = XkPciRead(iLoc.iBus, iLoc.iDev, iLoc.iFn, 0x3C) & 0xFF;
 	iIrqId = (line > 0 && line < 16) ? (EX64IrqPciRouted | line) : -1;
 	TInt h = iIrqId >= 0 ? Interrupt::Bind(iIrqId, Isr, this) : KErrNotSupported;
@@ -211,6 +237,88 @@ void TAc97::Isr(TAny* aPtr)
 		Outw(a.iNabm + KPoSr, sr & (KSrLvbci | KSrBcis | KSrFifoe));	// write-1-to-clear
 		a.iDoneDfc.Add();
 		}
+	const TUint16 rx = Inw(a.iNabm + KPiSr);
+	if (rx & (KSrLvbci | KSrBcis | KSrFifoe))
+		{
+		Outw(a.iNabm + KPiSr, rx & (KSrLvbci | KSrBcis | KSrFifoe));
+		a.iRxDfc.Add();
+		}
+	}
+
+// ---- recording ----------------------------------------------------------------------------------------------------------
+void TAc97::RxReset()
+	{
+	Outb(iNabm + KPiCr, 0);
+	Outb(iNabm + KPiCr, KCrRr);
+	for (TInt i = 0; i < 1000 && (Inb(iNabm + KPiCr) & KCrRr); ++i) {}
+	Outw(iNabm + KPiSr, KSrLvbci | KSrBcis | KSrFifoe);
+	Outl(iNabm + KPiBdbar, iRxBdlPhys);
+	iRxHead = iRxCount = 0;
+	iRxOn = iRxRunPending = EFalse;
+	}
+
+TInt TAc97::RxSetRate(TInt aHz)
+	{
+	if (!(Inw(iNam + KNamExtId) & 1))
+		return aHz == 48000 ? KErrNone : KErrNotSupported;
+	Outw(iNam + KNamAdcRate, (TUint16)aHz);
+	return Inw(iNam + KNamAdcRate) == aHz ? KErrNone : KErrNotSupported;
+	}
+
+TInt TAc97::RxQueue(TPhysAddr aPhys, TInt aBytes, TUint aId)
+	{
+	if (iRxCount >= KBdN - 1)
+		return KErrNotReady;
+	const TInt idx = (iRxHead + iRxCount) & (KBdN - 1);
+	iRxBdl[idx].iAddr = aPhys;
+	iRxBdl[idx].iSamples = (TUint16)(aBytes / 2);
+	iRxBdl[idx].iFlags = KBdIoc;
+	iRxIds[idx] = aId;
+	iRxBytes[idx] = aBytes;
+	++iRxCount;
+	Outb(iNabm + KPiLvi, (TUint8)idx);
+	if (iRxRunPending)										// as Start(): never with an empty list
+		{
+		iRxRunPending = EFalse;
+		Outb(iNabm + KPiCr, KCrRpbm | KCrIoce | KCrLvbie);
+		}
+	return KErrNone;
+	}
+
+void TAc97::RxStart()
+	{
+	iRxTotal = 0;
+	iRxOn = ETrue;
+	if (iRxCount)
+		Outb(iNabm + KPiCr, KCrRpbm | KCrIoce | KCrLvbie);
+	else
+		iRxRunPending = ETrue;
+	iRxPoll.OneShot(NKern::TimerTicks(10));
+	}
+
+TInt TAc97::RxStop()
+	{
+	iRxPoll.Cancel();
+	iRxDfc.Cancel();
+	TInt part = 0;
+	if (iRxOn && iRxCount)
+		{
+		Outb(iNabm + KPiCr, 0);
+		if ((Inb(iNabm + KPiCiv) & (KBdN - 1)) == iRxHead)	// PICB: the samples the current entry still has room for
+			part = Max(0, iRxBytes[iRxHead] - 2 * Inw(iNabm + KPiPicb)) & ~3;
+		}
+	if (iRxOn)
+		Kern::Printf("[ac97] recording off: %d bytes", (TInt)iRxTotal + part);
+	RxReset();
+	return part;
+	}
+
+void TAc97::RxPollFn(TAny* aPtr)
+	{
+	TAc97& a = *(TAc97*)aPtr;
+	a.iRxDfc.Add();
+	if (a.iRxOn)
+		a.iRxPoll.Again(NKern::TimerTicks(10));
 	}
 
 void TAc97::PollFn(TAny* aPtr)
@@ -225,7 +333,11 @@ class DAc97Pdd : public DSoundScPdd
 	{
 public:
 	DAc97Pdd(TInt aUnit) : iUnit(aUnit) {}
-	~DAc97Pdd()								{ if (TheAc97 && TheAc97->iTxPdd == this) { TheAc97->Stop(); TheAc97->iTxPdd = NULL; } }
+	~DAc97Pdd()
+		{
+		if (TheAc97 && TheAc97->iTxPdd == this) { TheAc97->Stop(); TheAc97->iTxPdd = NULL; }
+		if (TheAc97 && TheAc97->iRxPdd == this) { TheAc97->RxStop(); TheAc97->iRxPdd = NULL; }
+		}
 	virtual TDfcQue* DfcQ(TInt)				{ return TheAc97->iDfcQ; }
 	virtual void GetChunkCreateInfo(TChunkCreateInfo& aInfo)
 		{
@@ -262,33 +374,55 @@ public:
 									   44100, 48000 };
 		if ((TUint)c.iRate >= sizeof(KRates) / sizeof(KRates[0]))
 			return KErrNotSupported;
-		return iUnit == KSoundScTxUnit0 ? TheAc97->SetRate(KRates[c.iRate]) : KErrNone;
+		return iUnit == KSoundScTxUnit0 ? TheAc97->SetRate(KRates[c.iRate]) : TheAc97->RxSetRate(KRates[c.iRate]);
 		}
 	virtual TInt SetVolume(TInt aVolume)	{ if (iUnit == KSoundScTxUnit0) TheAc97->SetVolume(aVolume); return KErrNone; }
 	virtual TInt StartTransfer()
 		{
 		if (iUnit != KSoundScTxUnit0)
+			{
+			TheAc97->iRxPdd = this;
+			TheAc97->RxStart();
 			return KErrNone;
+			}
 		TheAc97->iTxPdd = this;
 		TheAc97->Start();
 		return KErrNone;
 		}
 	virtual TInt TransferData(TUint aId, TLinAddr, TPhysAddr aPhys, TInt aBytes)
 		{
-		if (iUnit != KSoundScTxUnit0)
+		// (never a callback from in here: the LDD counts the transfer as started only after this returns, and faults on an
+		// earlier completion)
+		return iUnit == KSoundScTxUnit0 ? TheAc97->Queue(aPhys, aBytes, aId) : TheAc97->RxQueue(aPhys, aBytes, aId);
+		}
+	virtual void StopTransfer()				{ if (iUnit == KSoundScTxUnit0) TheAc97->Stop(); else TheAc97->RxStop(); }
+	virtual TInt PauseTransfer()
+		{
+		if (iUnit == KSoundScTxUnit0)
 			{
-			Ldd()->RecordCallback(aId, KErrNone, 0);		// no capture path yet: nothing recorded
+			TheAc97->Pause(ETrue);
 			return KErrNone;
 			}
-		return TheAc97->Queue(aPhys, aBytes, aId);
+		// the entry being filled goes back once, partly filled (id 0, as the LDD asks of a paused recording); the rest is dropped
+		const TBool inFlight = TheAc97->iRxCount > 0;
+		const TInt part = TheAc97->RxStop();
+		if (inFlight)
+			Ldd()->RecordCallback(0, KErrNone, part);
+		return KErrNone;
 		}
-	virtual void StopTransfer()				{ if (iUnit == KSoundScTxUnit0) TheAc97->Stop(); }
-	virtual TInt PauseTransfer()			{ if (iUnit == KSoundScTxUnit0) TheAc97->Pause(ETrue); return KErrNone; }
-	virtual TInt ResumeTransfer()			{ if (iUnit == KSoundScTxUnit0) TheAc97->Pause(EFalse); return KErrNone; }
+	virtual TInt ResumeTransfer()
+		{
+		if (iUnit == KSoundScTxUnit0)
+			TheAc97->Pause(EFalse);
+		else
+			TheAc97->RxStart();								// the LDD queues new pieces itself
+		return KErrNone;
+		}
 	virtual TInt PowerUp()					{ return KErrNone; }
 	virtual void PowerDown()				{}
 	virtual TInt CustomConfig(TInt, TAny*)	{ return KErrNotSupported; }
 	void Done(TUint aId, TInt aBytes)		{ Ldd()->PlayCallback(aId, KErrNone, aBytes); }
+	void RxDone(TUint aId, TInt aBytes)		{ Ldd()->RecordCallback(aId, KErrNone, aBytes); }
 private:
 	TInt iUnit;
 	};
@@ -308,6 +442,25 @@ void TAc97::DoneDfcFn(TAny* aPtr)
 			a.iTxPdd->Done(a.iIds[i], a.iBytes[i]);
 		else if (!a.iCount)
 			Kern::Printf("[ac97] self-test: all entries played (last id %d)", a.iIds[i]);
+		}
+	}
+
+void TAc97::RxDfcFn(TAny* aPtr)
+	{
+	TAc97& a = *(TAc97*)aPtr;
+	const TBool halted = Inw(a.iNabm + KPiSr) & KSrDch;
+	const TInt civ = Inb(a.iNabm + KPiCiv) & (KBdN - 1);
+	// a run that has not begun is "halted" too: only entries the engine was given count (iRxRunPending = none yet)
+	while (a.iRxOn && !a.iRxRunPending && a.iRxCount && (halted || a.iRxHead != civ))
+		{
+		const TInt i = a.iRxHead;
+		a.iRxHead = (a.iRxHead + 1) & (KBdN - 1);
+		--a.iRxCount;
+		a.iRxTotal += a.iRxBytes[i];
+		if (a.iRxPdd)
+			a.iRxPdd->RxDone(a.iRxIds[i], a.iRxBytes[i]);	// queues the next piece, or stops
+		if (halted)
+			break;											// pieces queued from the callback restarted the engine: look again next time
 		}
 	}
 
