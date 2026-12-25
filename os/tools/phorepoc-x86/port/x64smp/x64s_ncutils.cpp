@@ -160,6 +160,72 @@ EXPORT_C SCpuIdleHandler* NKern::CpuIdleHandler()
     return &::CpuIdleHandler;
     }
 
+/* Halt polling, only under a hypervisor (as Linux' haltpoll cpuidle governor in its guests). Waking a halted virtual cpu
+ * costs about 0.2 ms in the sender (every local-APIC access traps) and 0.1 ms until it runs, and a message between a client
+ * and a server on two cpus needs that twice. Measured in VirtualBox: a font server request took 24 us with 2 cpus (client
+ * and server mostly on one) and 231 us with 4, a screen transition with its 2000 requests seconds instead of 0.5 s. So an
+ * idle cpu first looks for a wake-up itself, and a sender then only stores (send_resched_ipi). The window adapts: it opens
+ * while the idle periods are shorter than KShortIdleUs (a round trip by IPI is about 0.35 ms), and halves down to nothing
+ * when they are longer, so a cpu that really sleeps does not poll. */
+struct SHaltPoll
+    {
+    volatile TUint32 iState;            /* 0 = not polling, 1 = polling in the idle loop, 2 = kicked while polling */
+    TUint32 iUs;                        /* the window */
+    TUint64 iIdleSince;                 /* TSC when the idle loop was entered, 0 = not idle */
+    } __attribute__((aligned(64)));
+static SHaltPoll HaltPolls[KMaxCpus];
+extern "C" { TUint32 X64_HaltPollTscPerUs; }        /* xk_irq.cpp, at the timer calibration; 0 = no halt polling */
+const TUint32 KShortIdleUs = 1000;
+const TUint32 KPollMaxUs = 400;
+const TUint32 KPollStartUs = 100;
+
+/* any cpu (send_resched_ipi): ETrue = aCpu was polling and is woken. "2" already there: its owner has not looked yet and
+ * will see this wake-up too, the thread was made ready before this read. */
+extern "C" TBool X64_HaltPollKick(TInt aCpu)
+    {
+    TUint32 s = 1;
+    return __atomic_compare_exchange_n(&HaltPolls[aCpu].iState, &s, 2, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) || s == 2;
+    }
+
+/* interrupt entry of aCpu, interrupts off: ends the idle period, and its polling (from here on a wake-up has to be an IPI
+ * again). ETrue = it had been kicked. */
+extern "C" TBool X64_HaltPollEnd(TInt aCpu)
+    {
+    SHaltPoll& p = HaltPolls[aCpu];
+    if (!p.iIdleSince)
+        return EFalse;
+    const TUint64 idle = rdtsc() - p.iIdleSince;
+    p.iIdleSince = 0;
+    if (idle > (TUint64)KShortIdleUs * X64_HaltPollTscPerUs)
+        p.iUs = p.iUs > KPollStartUs ? p.iUs / 2 : 0;
+    else if (idle > (TUint64)p.iUs * X64_HaltPollTscPerUs)
+        p.iUs = !p.iUs ? KPollStartUs : p.iUs * 2 < KPollMaxUs ? p.iUs * 2 : KPollMaxUs;
+    return __atomic_exchange_n(&p.iState, 0, __ATOMIC_SEQ_CST) == 2;
+    }
+
+/* NKIdle, interrupts off on entry and exit. ETrue = woken, do not halt */
+static TBool HaltPoll(TInt aCpu)
+    {
+    if (!X64_HaltPollTscPerUs)
+        return EFalse;
+    SHaltPoll& p = HaltPolls[aCpu];
+    p.iIdleSince = rdtsc() | 1;
+    if (!p.iUs)
+        return EFalse;
+    const TUint64 end = p.iIdleSince + (TUint64)p.iUs * X64_HaltPollTscPerUs;
+    __atomic_store_n(&p.iState, 1, __ATOMIC_SEQ_CST);
+    __asm__ __volatile__("sti");
+    while (p.iState == 1 && rdtsc() < end)
+        __asm__ __volatile__("pause");
+    __asm__ __volatile__("cli");
+    TUint32 s = 1;
+    if (__atomic_compare_exchange_n(&p.iState, &s, 0, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+        return EFalse;                  /* nothing came: halt */
+    if (s == 2)                         /* the reschedule IPI that was not sent, on the same path (X64_Trap) */
+        __asm__ __volatile__("sti; int %0; cli" : : "i"(RESCHED_IPI_VECTOR) : "memory", "cc");
+    return ETrue;                       /* 0: an interrupt was taken here */
+    }
+
 /* the board's idle handler, else halt until an interrupt (sti's one-instruction shadow: no wake-up is lost between
    the sti and the hlt); left with interrupts off, as the ARM NKIdle. The postamble stage never sleeps. */
 extern "C" void NKIdle(TUint32 aStage)
@@ -171,9 +237,12 @@ extern "C" void NKIdle(TUint32 aStage)
         {   /* an AP sleeps with its local-APIC timer stopped; cpu 0, with every CPU idle, until its next timer is due
                (xk_irq.cpp X64_IdleTickStop: aStage = the other CPUs not idle) */
         const TInt cpu = SubScheduler().iCpuNum;
-        X64_IdleTickStop(cpu, aStage);
-        __asm__ __volatile__("sti; hlt; cli" : : : "memory");
-        X64_IdleTickStart(cpu);
+        if (!HaltPoll(cpu))
+            {
+            X64_IdleTickStop(cpu, aStage);
+            __asm__ __volatile__("sti; hlt; cli" : : : "memory");
+            X64_IdleTickStart(cpu);
+            }
         }
     }
 

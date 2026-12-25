@@ -118,8 +118,12 @@ extern "C" void send_ipi(TUint32 aApicId, TUint32 aVector)
     NKern::RestoreInterrupts(irq);
     }
 
+extern "C" TBool X64_HaltPollKick(TInt aCpu);           /* x64s_ncutils.cpp */
+
 extern "C" void send_resched_ipi(TInt aCpu)
     {
+    if (X64_HaltPollKick(aCpu))
+        return;                                             /* it polls in its idle loop: no IPI needed */
     send_ipi(TheSubSchedulers[aCpu].iSSX.iAPICID, RESCHED_IPI_VECTOR);
     }
 

@@ -42,6 +42,8 @@ static inline TUint8 inb(TUint16 aPort)
 	{ TUint8 v; __asm__ __volatile__("in al, dx" : "=a"(v) : "d"(aPort)); return v; }
 
 extern "C" void send_resched_ipis(TUint32 aMask);			// x64s_ncsched.cpp
+extern "C" TBool X64_HaltPollEnd(TInt aCpu);				// x64s_ncutils.cpp
+extern "C" TUint32 X64_HaltPollTscPerUs;
 static inline TUint64 Rdtsc()
 	{ TUint32 lo, hi; __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi)); return (TUint64)hi<<32 | lo; }
 extern TUint32 X64_TscPerMs;
@@ -442,6 +444,8 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 	TSubScheduler& ss = SubScheduler();
 	++ss.iSSX.iIrqNestCount;				// -1 = not in an ISR
 	++ss.iSSX.iIrqCount;
+	if (X64_HaltPollEnd(ss.iCpuNum))		// a wake-up sent to this CPU's idle loop as a store counts as the IPI
+		ss.iRescheduleNeededFlag = TRUE;
 
 	TBool caughtUp = EFalse;
 	if (Cpu0Tickless && ss.iCpuNum == 0)	// cpu 0's first interrupt since a tickless sleep: the skipped ticks first
@@ -569,6 +573,13 @@ extern "C" TUint32 X64_NanoWaitCalibration()
 	TUint64 t2 = Rdtsc();
 	Kern::Printf("[ekern] cost per 'which cpu': local-APIC ID read %d cycles, STR %d cycles (%d)",
 					(TInt)((t1-t0)/1000), (TInt)((t2-t1)/1000), acc & 1);
+	// halt polling (x64s_ncutils.cpp) under a hypervisor only. VirtualBox without a paravirtualisation provider (its
+	// default for this guest type) hides the CPUID bit, but there a local-APIC read traps: over 10000 cycles, not hundreds
+	TUint32 a = 1, b, c, d;
+	__asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
+	if ((c >> 31) || t1 - t0 > 1000 * 2000ull)
+		X64_HaltPollTscPerUs = X64_TscPerMs / 1000;
+	Kern::Printf("[ekern] halt polling: %s", X64_HaltPollTscPerUs ? "on (hypervisor)" : "off");
 	}
 	return (TUint32)ps;
 	}
