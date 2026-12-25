@@ -58,7 +58,7 @@ CXX="gcc $ABI $ABIX -ffreestanding -fno-pic -fno-stack-protector -nostdinc -std=
 # DBG=1: debug kernel (-D_DEBUG) -- EKA2's __KTRACE_OPT boot tracing + __NK_ASSERT_DEBUG become live.
 DBGDEF=""; [ "${DBG:-0}" = 1 ] && DBGDEF="-D_DEBUG"
 DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D__IN_KERNEL__ \
-      -D_UNICODE $DBGDEF $SMPDEF $MMDEF -DX64_FAIL_DLLDATA=${FAIL_DLLDATA:-0}"
+      -D_UNICODE $DBGDEF $SMPDEF $MMDEF -DX64_FAIL_DLLDATA=${FAIL_DLLDATA:-0} ${KDEFS:-}"
 # toolchain/kinc = Track B's staging dir for headers the real build exports to a relocated
 # path (<kernel/heap_hybrid.h>) or GENERATES (exec_enum.h from execs.txt). Arch-neutral.
 INCS="$NK -I $EKA/include -I $EKA/include/kernel -I $EKA/include/kernel/x86 \

@@ -52,6 +52,9 @@ static volatile TUint64 Tick0Tsc;		// the TSC at cpu 0's last system tick (the s
 
 volatile TUint32 X64_TickCount;			// diagnostics: system ticks taken on the boot CPU
 static volatile TBool TimerQReady;		// set by the variant's Init3: NTimerQ may be ticked from now on
+#ifdef XK_HEADLESS
+volatile TUint32 X64_GsiCount[KX64MaxGsi];		// interrupts taken per IOAPIC pin (xk_phmon.cpp: the monitor's "irq")
+#endif
 volatile TUint32 X64_IpiCount[2];		// diagnostics: reschedule / generic IPIs TAKEN (all CPUs)
 TBool X64_DebugNmi = XK_DEBUG_NMI;		// make_ekern.sh NMI=1: the SMP watchdog NMIs a stuck cpu
 
@@ -144,6 +147,7 @@ static void SystemTick(TSubScheduler& aSS)
 		Tick0Tsc = Rdtsc();
 		++X64_TickCount;
 		++PmSyncTicks;
+#ifndef XK_HEADLESS		// (the serial line is the monitor's)
 		// bounded heartbeat so the tick is observable on the serial log: once a second for 5 s, then
 		// every 10 s up to 60 lines -- "current nanothread" says busy vs idle on a long boot (X4.27)
 		static TUint32 shown = 0, next = 1000;
@@ -154,6 +158,7 @@ static void SystemTick(TSubScheduler& aSS)
 			Kern::Printf("[ekern] heartbeat: %d system ticks, NKern::TickCount()=%d, current nanothread %08x",
 							X64_TickCount, NKern::TickCount(), aSS.iCurrentThread);
 			}
+#endif
 		}
 	SmpWatchdog(aSS);
 	if (aSS.iCpuNum == 0 && TimerQReady)
@@ -528,6 +533,9 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 		// the kernel's random generator (Math::Random, /dev/random) is seeded only from what the variant gives it:
 		// the time of each device interrupt, 1 bit per sample (srandombuff.cpp; free once seeded). The tick is left out.
 		Interrupt::AddTimingEntropy();
+#ifdef XK_HEADLESS
+		__e32_atomic_add_ord32(&X64_GsiCount[vec - KX64VecIrqBase], 1);
+#endif
 		NKern::Interrupt(vec - KX64VecIrqBase);	// IOAPIC pin: NIrq::HwIsr runs the handlers and EOIs (X4.21)
 		}
 	else if (vec != KVecSpurious && vec != SPURIOUS_INTERRUPT_VECTOR)

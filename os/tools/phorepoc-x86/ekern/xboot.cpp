@@ -234,8 +234,14 @@ const TUint32 KRomTableOffset	= 0x1980;
 const TUint32 KRamTableOffset	= 0x1A00;
 
 const TUint32 KInitStackSize	= 0x4000;	// 64-bit frames: 4x the IA-32 0x1000
-const TUint32 KHeapSizeMin		= 0x00100000;
-const TUint32 KHeapSizeMax		= 0x01000000;
+#ifndef XK_KHEAP_MIN				// the kernel heap at boot and its reserved size (recipes/kernel.sh KHEAP_MIN / KHEAP_MAX)
+#define XK_KHEAP_MIN 0x00100000
+#endif
+#ifndef XK_KHEAP_MAX
+#define XK_KHEAP_MAX 0x01000000
+#endif
+const TUint32 KHeapSizeMin		= XK_KHEAP_MIN;
+const TUint32 KHeapSizeMax		= XK_KHEAP_MAX;
 
 static TUint32 RamBankFromMultiboot(TUint32 aInfo, TUint32 aFrom, TUint32& aBase)
 	{
@@ -677,6 +683,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 				TUint32 f = 0;
 				switch (dt[2 + 2*i])
 					{
+#ifndef XK_HEADLESS
 					case 1: f = SYMVAL(X64CreateLdd_enet); break;		// Sys\Bin\enet.ldd
 					case 2: f = SYMVAL(X64CreatePdd_e1000); break;		// Sys\Bin\ethernet.pdd
 					case 3: f = SYMVAL(X64CreateLdd_soundsc); break;	// Sys\Bin\esoundsc.ldd (X4.88)
@@ -686,6 +693,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 					case 7: f = SYMVAL(X64CreateLdd_sgdevice); break;	// Sys\Bin\sgdevice.ldd (Graphics Resource, RSgImage)
 					case 8: f = SYMVAL(X64CreateLdd_pipe); break;		// pipelib.ldd (Open C pipe())
 					case 9: f = SYMVAL(X64CreateLdd_surfmgr); break;	// Sys\Bin\surfacemanagerdriver.ldd (NGA surface manager)
+#endif
 					default: Die("ROM section: unknown built-in device id");
 					}
 				d.iEntryPoint = SYMVAL(X64ExtensionEntry);

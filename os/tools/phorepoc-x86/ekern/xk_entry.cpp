@@ -466,6 +466,27 @@ void X64StartGraphicsResource();	// xk_sgresource.cpp: the sg extension (RSgImag
 void X64ArmThreadDump();			// xk_threaddump.cpp: make_ekern.sh DUMP=<s> (X4.27)
 void X64StartPower();				// xk_power.cpp: power controller + handler, ACPI off / reset (X4.74)
 
+#ifdef XK_HEADLESS
+// A headless image (recipes/kernel.sh TIER=): 1 = the kernel, a serial port, the clock and the power controller;
+// 2 = + the disks; 3 = + the network card. No display, input, sound or graphics driver exists in such a kernel.
+void X64StartComm();				// xk_comm.cpp
+TInt PhMonStart();					// core os/src/phemon/kernel: the serial monitor's kernel half
+extern "C" TInt X64ExtensionEntry(TInt aReason)
+	{
+	if (aReason != KModuleEntryReasonExtensionInit1)
+		return KErrNone;
+	X64StartPower();
+#if XK_HEADLESS >= 2
+	X64StartMediaExtensions();
+#endif
+	X64StartComm();
+#if XK_HEADLESS >= 3
+	X64StartNetwork();
+#endif
+	PhMonStart();
+	return KErrNone;
+	}
+#else
 extern "C" TInt X64ExtensionEntry(TInt aReason)
 	{
 	if (aReason != KModuleEntryReasonExtensionInit1)
@@ -512,6 +533,7 @@ extern "C" TInt X64ExtensionEntry(TInt aReason)
 		Kern::ThreadResume(*(DThread*)info.iHandle);
 	return KErrNone;
 	}
+#endif
 
 // The REAL exstart (baseline kernel/exstart.cpp, KernelModuleEntry renamed by make_ekern.sh).
 // A ROM extension's static data is constructed when the kernel ATTACHES it (P::StartExtensions);

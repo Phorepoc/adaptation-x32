@@ -32,6 +32,8 @@ KSTAMP=$OUT/kernel-objs.stamp
 git_head() { local g="$1/.git" h; h=$(cat "$g/HEAD" 2>/dev/null); case "$h" in "ref: "*) cat "$g/${h#ref: }" 2>/dev/null \
   || grep -m1 " ${h#ref: }\$" "$g/packed-refs" 2>/dev/null | cut -d' ' -f1;; *) echo "$h";; esac; }
 KKEY="UB=${UARTBATCH:-0} DBG=${DBG:-1} FAIL_DLLDATA=${FAIL_DLLDATA:-} KHS=$(git_head $KHS)"
+# TIER= (a headless kernel, below) keeps every thread's processor time, for its monitor
+[ -z "${TIER:-}" ] || { export KDEFS="-DMONITOR_THREAD_CPU_TIME"; KKEY="$KKEY $KDEFS"; }
 if [ "${KCLEAN:-0}" != 1 ] && [ -f "$KSTAMP" ] && [ "$(cat "$KSTAMP")" = "$KKEY" ] && [ -d $KOUT/ekern-census-flexible/obj ] \
    && [ -z "$(find -L "$PORT" "$EK" "$KINC" -newer "$KSTAMP" -type f 2>/dev/null | head -1)" ]; then
   echo "[1-2/5] nkernSMP + ekern objects: unchanged since the last build ($KKEY) -- reused"
@@ -65,6 +67,9 @@ CXX="gcc -mx32 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdinc -
 DBGDEF=""; [ "${DBG:-1}" = 1 ] && DBGDEF="-D_DEBUG"
 # SCREEN=WxH (X4.26): the display HAL reports a centred WxH screen inside the framebuffer (S60: 360x640)
 # USB_HOST=1 (usb-host-plan.md, PC P1): the FreeBSD USB host on the xHCI controller (tools/phorepoc-x86/usbhost): off by default
+# TIER=kernel|files|network: a headless kernel (recipes/kernel.sh): no display, input, sound, camera or graphics driver
+TIER="${TIER:-}"; TL=0
+case "$TIER" in "") ;; kernel) TL=1 ;; files) TL=2 ;; network) TL=3 ;; *) echo "TIER=$TIER (kernel, files or network)"; exit 1 ;; esac
 USBDEF=""; USBH=$SRC/usbhost; [ "${USB_HOST:-0}" = 1 ] && USBDEF="-DXK_USB_HOST=1"
 # I915=1 (gpd-win2-port.md section 9): the Intel Gen9 render-only driver (xk_i915.cpp, device "I915"): off by default
 [ "${I915:-0}" = 1 ] && USBDEF="$USBDEF -DXK_I915=1"
@@ -96,6 +101,9 @@ if [ -n "${SCREEN:-}" ] && { [ "${SCALE:-2}" -gt 1 ] || { [ "${SCALE:-2}" = 1 ] 
 fi
 DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D__IN_KERNEL__ \
       -D_UNICODE $DBGDEF -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_UART_BATCH=${UARTBATCH:-0} -DXK_DEBUG_NMI=${NMI:-0} -DXK_FB_SHADOW=${FBSHADOW:--1} -DXK_DUMP_AT=${DUMP:-0} -DXK_SLIDE_CLOSED=${SLIDE:-0} -DXK_DISK_AS_D=${DISK_AS_D:-0} $SCREENDEF -D__SMP__ -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE $USBDEF"
+if [ "$TL" -gt 0 ]; then
+  DEFS="$DEFS -DXK_HEADLESS=$TL -DMONITOR_THREAD_CPU_TIME${KHEAP_MIN:+ -DXK_KHEAP_MIN=$KHEAP_MIN}${KHEAP_MAX:+ -DXK_KHEAP_MAX=$KHEAP_MAX}"
+fi
 INCS="-I $PORT/x64smp -I $EKA/include/nkernsmp -I $EKA/include/nkernsmp/x86 -I $EKA/include \
       -I $EKA/include/kernel -I $EKA/include/kernel/x86 -I $EKA/include/memmodel/epoc \
       -I $PORT/x64mm -I $EKA/include/memmodel/epoc/flexible -I $EKA/include/memmodel/epoc/flexible/x86 \
@@ -107,7 +115,7 @@ PRE="-include toolchain/x32/port_prelude.h -include e32def.h"
 # a run that changes none of them (every app-debug iteration: only the ROM changes) reuses them. The ROM image
 # object (xk_uimage.o) is rebuilt when romsect.bin is newer; link + ISO are skipped when nothing changed at all.
 OSTAMP=$OUT/image-objs.stamp
-OKEY="$DEFS|usb${USB_HOST:-0}|i915${I915:-0}|nl${NETLOG:-0}.${NETLOG_TOKEN:-0}|dl${DISKLOG:-0}|bands${BANDS:-0}|fr${FAULTRESET:-0}.${CRASH_TEST:-}|tco${TCO:-0}.${TCO_SECS:-30}.${TCO_TEST:-0}|$FBDEF|$KKEY|snd${SOUND_TEST:-}|hda${HDADUMP:-}${HDAIMM:-}|ramc${RAMC_DISK:-1}.${RAMC_MB:-128}"
+OKEY="$DEFS|usb${USB_HOST:-0}|i915${I915:-0}|nl${NETLOG:-0}.${NETLOG_TOKEN:-0}|dl${DISKLOG:-0}|bands${BANDS:-0}|fr${FAULTRESET:-0}.${CRASH_TEST:-}|tco${TCO:-0}.${TCO_SECS:-30}.${TCO_TEST:-0}|$FBDEF|$KKEY|snd${SOUND_TEST:-}|hda${HDADUMP:-}${HDAIMM:-}|ramc${RAMC_DISK:-1}.${RAMC_MB:-128}${TIER:+|$TIER|${BUILD_ID:-}}"
 OBJS_OK=0
 if [ "${KCLEAN:-0}" != 1 ] && [ -f "$OSTAMP" ] && [ "$(cat "$OSTAMP")" = "$OKEY" ]    && [ -z "$(find -L "$PORT" "$EK" "$USBH" "$SRC/boot.S" "$SRC/grub.cfg" "$KINC" -newer "$OSTAMP" -type f 2>/dev/null | head -1)" ]; then
   echo "[3/5] boot stub + port objects: unchanged -- reused"; OBJS_OK=1
@@ -154,6 +162,16 @@ $CXX $DEFS $INCS $PRE -c "$EK/xk_smp.cpp"   -o "$OUT/xk_smp.o"
 # (its debug-build DbgMemDump collides with locmedia.cpp's: renamed.)
 $CXX $DEFS $INCS $PRE -DDbgMemDump=DbgMemDump_ncirq -c "$EKA/nkernsmp/x86/ncirq.cpp" -o "$OUT/ncirq.o"
 $CXX $DEFS $INCS $PRE -c "$EK/xk_interrupt.cpp" -o "$OUT/xk_interrupt.o"
+if [ "$TL" -gt 0 ]; then
+  PHM="${PHOREPOC_CORE:?TIER needs PHOREPOC_CORE}/os/src/phemon"; SYS="$KQEMU/baseport/syborg/serial"
+  $CXX $DEFS $INCS -I "$PHM" -fno-access-control $PRE -DPHMON_BUILD="\"${BUILD_ID:-unnamed}\"" -c "$PHM/kernel/phmon_kernel.cpp" -o "$OUT/phmon_kernel.o"
+  $CXX $DEFS $INCS -I "$PHM" $PRE -c "$EK/xk_phmon.cpp" -o "$OUT/xk_phmon.o"
+  # (one line of the 2010 LDD orders a pointer against 0, which a current compiler refuses; the ARM boards make the same copy)
+  sed 's/^\(\s*\)if (a1<0)\(\r\?\)$/\1if ((TInt)a1<0)\2/' "$EKA/drivers/ecomm/d_comm.cpp" > "$OUT/d_comm_int.cpp"
+  $CXX $DEFS $INCS -I $EKA/include/drivers $PRE -DKernelModuleEntry=KernelModuleEntry_ecomm -DCreateLogicalDevice=CreateLogicalDevice_ecomm -c "$OUT/d_comm_int.cpp" -o "$OUT/d_comm.o"
+  $CXX $DEFS $INCS -I $EKA/include/drivers -I $EK/media -I "$SYS" $PRE -DKernelModuleEntry=KernelModuleEntry_uart -DCreatePhysicalDevice=CreatePhysicalDevice_uart -c "$EK/xk_comm.cpp" -o "$OUT/xk_comm.o"
+fi
+if [ "$TL" != 1 ]; then
 # X4.17: the REAL local-media stack as built-in extensions, unmodified -- ELOCD (locmedia +
 # dmasupport) and the internal RAM drive (medint/iram.cpp). Each is its own DLL in a real ROM, so
 # their entry symbols collide; renamed at compile time (the exstart pattern), called by xk_media.cpp.
@@ -187,6 +205,9 @@ $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_media.cpp" -o "$OUT/xk_media.o"
 $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_ata.cpp" -o "$OUT/xk_ata.o"
 # the AHCI (SATA) back end xk_ata.cpp uses when there is no IDE master (real PCs; QEMU -device ahci)
 $CXX $DEFS $INCS $PRE -c "$EK/xk_ahci.cpp" -o "$OUT/xk_ahci.o"
+fi
+$CXX $DEFS $INCS $PRE -c "$EK/xk_power.cpp" -o "$OUT/xk_power.o"
+if [ "$TL" = 0 ]; then
 # a Goodix GT9xx touch screen on an Intel LPSS DesignWare I2C controller (xk_dwi2c.h, xk_gt9xx.h); TOUCH_ROTATE=n quarter turns
 $CXX $DEFS $INCS $PRE -DXK_TOUCH_ROTATE=${TOUCH_ROTATE:-0} -c "$EK/xk_i2ctouch.cpp" -o "$OUT/xk_i2ctouch.o"
 # X4.18: the board's display HAL (VGA text) and PC keyboard (i8042). The keyboard reuses Syborg's
@@ -195,14 +216,17 @@ KBDH="${KQEMU:-baseline/symbian-2010/oss.FCL.sf.adapt.Qemu}"/baseport/syborg/key
 awk '/KConvertCode\[\] *=/{on=1;next} on&&/^ *};/{print "}";exit} on{print}' "$KBDH" > "$OUT/xk_kbdtable.inc"
 [ "$(grep -c "EStdKey" "$OUT/xk_kbdtable.inc")" -gt 50 ] || { echo "keyboard table extraction failed"; exit 1; }
 $CXX $DEFS $INCS $PRE -c "$EK/xk_display.cpp" -o "$OUT/xk_display.o"
-$CXX $DEFS $INCS $PRE -c "$EK/xk_power.cpp" -o "$OUT/xk_power.o"
 $CXX $DEFS $INCS $PRE -I "$OUT" -c "$EK/xk_keyboard.cpp" -o "$OUT/xk_keyboard.o"
 $CXX $DEFS $INCS $PRE -c "$EK/xk_absmouse.cpp" -o "$OUT/xk_absmouse.o"
 $CXX $DEFS $INCS $PRE -c "$EK/xk_timesync.cpp" -o "$OUT/xk_timesync.o"
+fi
+if [ "$TL" = 0 ] || [ "$TL" -ge 3 ]; then
 # X4.47: the e1000 NIC (PDD) + the REAL Ethernet LDD (its entry point renamed; a corrected copy: a frame only goes to a read
 # whose message has reached the driver, or it is lost with more than one CPU)
 $CXX $DEFS $INCS $MED $PRE -DCreateLogicalDevice=CreateLogicalDevice_enet -c "$EK/d_ethernet.cpp" -o "$OUT/d_ethernet.o"
 $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_e1000.cpp" -o "$OUT/xk_e1000.o"
+fi
+if [ "$TL" = 0 ]; then
 # Open C pipe(): the REAL pipe LDD (unmodified; entry points renamed) as the built-in device pipelib.ldd
 $CXX $DEFS $INCS $MED $PRE -I "$EKA/drivers/pipe" -DCreateLogicalDevice=CreateLogicalDevice_pipe -DKernelModuleEntry=KernelModuleEntry_pipe -c "$EKA/drivers/pipe/dpipe.cpp" -o "$OUT/dpipe.o"
 $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_pipe.cpp" -o "$OUT/xk_pipe.o"
@@ -253,6 +277,7 @@ $CXX $DEFS $INCS $SMI $PRE -DInitExtension=InitExtension_surfmgr -DKernelModuleE
      -DCreateLogicalDevice=CreateLogicalDevice_surfmgr -c "$KSM/src/surfacemanagerdriver.cpp" -o "$OUT/surfacemanagerdriver.o"
 $CXX $DEFS $INCS $SMI $PRE -c "$KSM/src/extension.cpp" -o "$OUT/surfacemanager_ext.o"
 $CXX $DEFS $INCS $PRE -c "$EK/xk_sgresource.cpp" -o "$OUT/xk_sgresource.o"
+fi
 # X4.27 debug aid: DUMP=<s> dumps every thread (state + symbolizable user stack) once, s seconds in
 $CXX $DEFS $INCS $PRE -fno-access-control -c "$EK/xk_threaddump.cpp" -o "$OUT/xk_threaddump.o"
 I915OBJS=""; if [ "${I915:-0}" = 1 ]; then $CXX $DEFS $INCS $PRE -c "$EK/xk_i915.cpp" -o "$OUT/xk_i915.o"; I915OBJS="$OUT/xk_i915.o"; fi
@@ -290,10 +315,16 @@ if [ "${KCLEAN:-0}" != 1 ] && [ -f "$LSTAMP" ] && [ "$(cat "$LSTAMP")" = "$LKEY"
 else
 rm -f "$LSTAMP"
 echo "[4/5] link at EKA2's native addresses"
+DRVOBJS=("$OUT/locmedia.o" "$OUT/dmasupport.o" "$OUT/iram.o" "$OUT/xk_media.o" "$OUT/xk_ata.o" "$OUT/xk_ahci.o" "$OUT/xk_i2ctouch.o" "$OUT/xk_display.o" "$OUT/xk_keyboard.o" "$OUT/xk_absmouse.o" "$OUT/xk_timesync.o" "$OUT/d_ethernet.o" "$OUT/xk_e1000.o" "$OUT/dpipe.o" "$OUT/xk_pipe.o" "$OUT/soundldd.o" "$OUT/xk_ac97.o" "$OUT/xk_hda.o" "$OUT/xk_sound.o" "$OUT/xk_vmwsvga.o" "$OUT/xk_bdchannel.o" "$OUT/xk_vmmchannel.o" "$OUT/sgextension.o" "$OUT/sgresource_k.o" "$OUT/sgdevice.o" "$OUT/sgchannel.o" "$OUT/xk_sgresource.o" "$OUT/surfacemanagerdriver.o" "$OUT/surfacemanager_ext.o" "$OUT/cameraldd.o" "$OUT/camerasc_pdd.o" "$OUT/camerasc_sensor.o" "$OUT/xk_camerasc.o" "$OUT/xk_threaddump.o" "$OUT/xk_power.o")
+if [ "$TL" -gt 0 ]; then
+  DRVOBJS=("$OUT/xk_threaddump.o" "$OUT/xk_power.o" "$OUT/phmon_kernel.o" "$OUT/xk_phmon.o" "$OUT/d_comm.o" "$OUT/xk_comm.o")
+  [ "$TL" -lt 2 ] || DRVOBJS+=("$OUT/locmedia.o" "$OUT/dmasupport.o" "$OUT/iram.o" "$OUT/xk_media.o" "$OUT/xk_ata.o" "$OUT/xk_ahci.o")
+  [ "$TL" -lt 3 ] || DRVOBJS+=("$OUT/d_ethernet.o" "$OUT/xk_e1000.o")
+fi
 NK=$KOUT/nkernsmp
 ld -m elf32_x86_64 -n -z max-page-size=0x1000 -T "$EK/ekern.lds" -Map "$OUT/ekern.map" -o "$OUT/ekern.elf32" \
    "$OUT/boot.o" "$OUT/xboot.o" "$OUT/xk_entry.o" "$OUT/xk_irq.o" "$OUT/xk_smp.o" "$OUT/ncirq.o" "$OUT/xk_interrupt.o" "$OUT/xk_aptramp.o" "$OUT/xk_minisec.o" "$OUT/xk_uimage.o" "$OUT/exstart.o" "$OUT/xk_vectors.o" \
-   "$OUT/locmedia.o" "$OUT/dmasupport.o" "$OUT/iram.o" "$OUT/xk_media.o" "$OUT/xk_ata.o" "$OUT/xk_ahci.o" "$OUT/xk_i2ctouch.o" "$OUT/xk_display.o" "$OUT/xk_keyboard.o" "$OUT/xk_absmouse.o" "$OUT/xk_timesync.o" "$OUT/d_ethernet.o" "$OUT/xk_e1000.o" "$OUT/dpipe.o" "$OUT/xk_pipe.o" "$OUT/soundldd.o" "$OUT/xk_ac97.o" "$OUT/xk_hda.o" "$OUT/xk_sound.o" "$OUT/xk_vmwsvga.o" "$OUT/xk_bdchannel.o" "$OUT/xk_vmmchannel.o" "$OUT/sgextension.o" "$OUT/sgresource_k.o" "$OUT/sgdevice.o" "$OUT/sgchannel.o" "$OUT/xk_sgresource.o" "$OUT/surfacemanagerdriver.o" "$OUT/surfacemanager_ext.o" "$OUT/cameraldd.o" "$OUT/camerasc_pdd.o" "$OUT/camerasc_sensor.o" "$OUT/xk_camerasc.o" "$OUT/xk_threaddump.o" "$OUT/xk_power.o" $USBOBJS $I915OBJS "$KOBJ"/*.o \
+   "${DRVOBJS[@]}" $USBOBJS $I915OBJS "$KOBJ"/*.o \
    $NK/nklib.o $NK/nkern.o $NK/nkerns.o $NK/sched.o $NK/dfcs.o $NK/nk_timer.o $NK/nk_irq.o $NK/nk_bal.o \
    $NK/x64s_atomics.o $NK/x64s_ncutils.o $NK/x64s_ncsched.o $NK/x64_ctxsw.o 2>"$OUT/ld.log" \
   || { grep -v "RWX\|GNU-stack\|deprecated" "$OUT/ld.log" | c++filt | head -30; exit 1; }

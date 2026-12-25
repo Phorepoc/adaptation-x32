@@ -34,7 +34,7 @@ BCXX="gcc $ABI -ffreestanding -fno-pic -fno-stack-protector -nostdinc \
       -std=gnu++03 -fno-exceptions -fno-rtti -fno-lifetime-dse -fno-strict-aliasing -fno-delete-null-pointer-checks -Wall -Wno-unused \
       -mno-red-zone -mgeneral-regs-only $PERMISSIVE"
 
-DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__"
+DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ ${KDEFS:-}"
 INCS="-I $SMP -I $EKA/include -I $EKA/include/nkernsmp -I $PORT"
 PRE="-include toolchain/x32/port_prelude.h -include e32def.h $RELAX"
 

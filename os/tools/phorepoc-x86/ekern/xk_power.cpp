@@ -23,7 +23,11 @@
 #include <assp.h>
 #include "xk_board.h"
 #include "xk_interrupt.h"
+#ifdef XK_HEADLESS
+static inline void X64DisplayKick() {}
+#else
 void X64DisplayKick();				// xk_display.cpp: an input event -> a display pass now
+#endif
 
 static inline void Outb(TUint16 aPort, TUint8 aVal)
 	{ __asm__ __volatile__("out dx, al" : : "d"(aPort), "a"(aVal)); }
@@ -168,6 +172,12 @@ void TX64PowerButton::PressDfc(TAny* aPtr)
 	if (b.iHeld)
 		return;
 	b.iHeld = ETrue;
+#ifdef XK_HEADLESS
+	// nothing holds a power key here (no user interface): the button switches off at once
+	DX64PowerController* c = new DX64PowerController;
+	c->iTargetState = EPwOff;
+	c->PowerDown(0);
+#endif
 	TRawEvent e;
 	e.Set(TRawEvent::EKeyDown, EStdKeyDevice2);
 	Kern::AddEvent(e);

@@ -13,6 +13,10 @@
 # Paths: PHOREPOC_OS_ROOT / PHOREPOC_ADAPTATIONS (the OS tree, merged), PHOREPOC_SYMBIAN (the source),
 # PHOREPOC_BUILD (all output: the ROM from $BUILD/rom, the kernel and ISO in $BUILD/x86/ekern).
 # Settings of the kernel build (make_ekern.sh): USB_HOST=1 (the FreeBSD USB host on the PCI xHCI controller, tools/phorepoc-x86/usbhost; needs the ARM USB host's sources in the OS tree; default off), DBG=0|1 (default 1), SCREEN=WxH (default 360x640), SCALE=n (default 1), TRACE=<hex>, KCLEAN=1.
+# TIER=kernel|files|network: a headless kernel, without display, input, sound, camera or graphics driver, for the ROM of that
+# tier (a release build: DBG=0 unless set): kernel = serial port, clock, power; files = + the local media stack; network = +
+# the Ethernet drivers. KHEAP_MIN / KHEAP_MAX (bytes), BUILD_ID (the text the monitor's "ver" shows). KOUT = another output
+# directory than $BUILD/x86, KROM = another ROM section than $BUILD/rom/romsect.bin.
 set -eu
 PDK="${PHOREPOC_PDK:?run it with phe image recipe kernel -b <board>}"
 export PHOREPOC_CORE="${PHOREPOC_CORE:-$PDK/../core}"
@@ -23,8 +27,8 @@ OS_ROOT="$PHOREPOC_OS_ROOT"
 [ -z "${PHOREPOC_ADAPTATIONS:-}" ] || OS_ROOT="$(python3 "$PDK/tools/emitter/paths.py")"
 SYM10="$PHOREPOC_SYMBIAN/symbian-2010"
 KHS="$SYM10/oss.FCL.sf.os.kernelhwsrv"
-KOUT="$PHOREPOC_BUILD/x86"
-KROM="$PHOREPOC_BUILD/rom/romsect.bin"
+KOUT="${KOUT:-$PHOREPOC_BUILD/x86}"; [ -z "${TIER:-}" ] || export DBG="${DBG:-0}"
+KROM="${KROM:-$PHOREPOC_BUILD/rom/romsect.bin}"
 
 [ -d "$KHS/kernel/eka" ] || { echo "no kernel source at $KHS (phe source fetch)" >&2; exit 1; }
 [ -f "$OS_ROOT/tools/phorepoc-x86/ekern/make_ekern.sh" ] || { echo "no x86 kernel scripts in $OS_ROOT/tools/phorepoc-x86" >&2; exit 1; }
