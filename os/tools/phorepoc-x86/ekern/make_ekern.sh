@@ -67,6 +67,7 @@ CXX="gcc -mx32 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdinc -
 DBGDEF=""; [ "${DBG:-1}" = 1 ] && DBGDEF="-D_DEBUG"
 # SCREEN=WxH (X4.26): the display HAL reports a centred WxH screen inside the framebuffer (S60: 360x640)
 # USB_HOST=1 (usb-host-plan.md, PC P1): the FreeBSD USB host on the xHCI controller (tools/phorepoc-x86/usbhost): off by default
+# CRASH_RESTART=N (with TIER): N seconds after the report of a kernel crash the machine restarts; 0 or unset = it stops there.
 # TIER=kernel|files|network: a headless kernel (recipes/kernel.sh): no display, input, sound, camera or graphics driver
 TIER="${TIER:-}"; TL=0
 case "$TIER" in "") ;; kernel) TL=1 ;; files) TL=2 ;; network) TL=3 ;; *) echo "TIER=$TIER (kernel, files or network)"; exit 1 ;; esac
@@ -102,7 +103,7 @@ fi
 DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D__IN_KERNEL__ \
       -D_UNICODE $DBGDEF -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_UART_BATCH=${UARTBATCH:-0} -DXK_DEBUG_NMI=${NMI:-0} -DXK_FB_SHADOW=${FBSHADOW:--1} -DXK_DUMP_AT=${DUMP:-0} -DXK_SLIDE_CLOSED=${SLIDE:-0} -DXK_DISK_AS_D=${DISK_AS_D:-0} $SCREENDEF -D__SMP__ -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE $USBDEF"
 if [ "$TL" -gt 0 ]; then
-  DEFS="$DEFS -DXK_HEADLESS=$TL -DMONITOR_THREAD_CPU_TIME${KHEAP_MIN:+ -DXK_KHEAP_MIN=$KHEAP_MIN}${KHEAP_MAX:+ -DXK_KHEAP_MAX=$KHEAP_MAX}"
+  DEFS="$DEFS -DXK_HEADLESS=$TL -DMONITOR_THREAD_CPU_TIME${KHEAP_MIN:+ -DXK_KHEAP_MIN=$KHEAP_MIN}${KHEAP_MAX:+ -DXK_KHEAP_MAX=$KHEAP_MAX}${CRASH_RESTART:+ -DXK_CRASH_RESTART=$CRASH_RESTART}"
 fi
 INCS="-I $PORT/x64smp -I $EKA/include/nkernsmp -I $EKA/include/nkernsmp/x86 -I $EKA/include \
       -I $EKA/include/kernel -I $EKA/include/kernel/x86 -I $EKA/include/memmodel/epoc \

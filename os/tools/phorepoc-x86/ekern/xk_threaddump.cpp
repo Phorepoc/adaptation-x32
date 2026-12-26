@@ -147,8 +147,14 @@ extern "C" void X64_CrashWho(NThreadBase* aN)
 #define XK_FAULT_RESET 0
 #endif
 static inline void CrashOutb(TUint16 aPort, TUint8 aVal) { __asm__ __volatile__("out dx, al" : : "d"(aPort), "a"(aVal)); }
+#ifdef XK_HEADLESS
+extern "C" void X64_CrashRestart();			// xk_phmon.cpp: a headless image's CRASH_RESTART
+#endif
 extern "C" void X64_CrashEnd()
 	{
+#ifdef XK_HEADLESS
+	X64_CrashRestart();
+#endif
 #ifdef XK_DISKLOG
 	X64DiskLogCrashFlush();
 #endif
