@@ -325,6 +325,13 @@ void DPcI8042::KeyByte(TUint8 b)
 	else if (extended && !(code == 0x1C || code == 0x1D || code == 0x35 || code == 0x37 || code == 0x38
 						   || (code >= 0x47 && code <= 0x53) || (code >= 0x5B && code <= 0x5D)))
 		std = EStdKeyNull;
+	// + - * of the number block: the table has no entry for the first two and takes * for Print Screen (only E0 37 is)
+	else if (!extended && code == 0x4E)
+		std = EStdKeyNkpPlus;
+	else if (!extended && code == 0x4A)
+		std = EStdKeyNkpMinus;
+	else if (!extended && code == 0x37)
+		std = EStdKeyNkpAsterisk;
 	else if (code < sizeof(KConvertCode))
 		std = KConvertCode[code];
 	// board keymap (2026-09-29): F9 = a SHORT press of the phone's power key (the ACPI power button stays the
