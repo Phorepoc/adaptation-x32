@@ -11,12 +11,14 @@
 // 2 KB packet buffers are one physically contiguous block (x86 DMA is cache-coherent).
 //
 // Symbian side: the REAL Ethernet LDD (kernel/eka/drivers/ethernet/d_ethernet.cpp, "Ethernet",
-// RBusDevEthernet) is linked in unmodified, and this is its PDD ("Ethernet.E1000", the DEthernet
+// RBusDevEthernet) is linked in (a corrected copy), and this is its PDD ("Ethernet.E1000", the DEthernet
 // interface Syborg's virtio-net and NaviEngine's SMSC 9118 implement): Send() = one frame out,
 // and for each frame in, ReceiveIsr() -> the LDD calls ReceiveFrame() to copy it (no FCS).
 // Interrupt: PCI INTA# through the PIRQ router (the interrupt-line register, EX64IrqPciRouted, X4.43;
 // shared, level, polarity from the MADT). The ISR reads ICR -- which clears the cause, so the line
 // drops -- and queues the receive DFC on DfcQue0, where the LDD's own DFCs run too.
+// The LDD queues 40 frames, fewer than one full TCP window: a frame it has no room for stays in the card's ring and is
+// offered again a millisecond later (iRefused, iRetry).
 //
 // Boot self-test: before anything opens the device, one ARP request for 10.0.2.2 from 10.0.2.15 (the
 // NAT gateway and first guest address of both QEMU's user network and VirtualBox's NAT) and the first
@@ -66,6 +68,7 @@ public:
 	static void Isr(TAny* aPtr);
 	static void RxDfcFn(TAny* aPtr);
 	static void PollFn(TAny* aPtr);
+	static void RetryFn(TAny* aPtr)					{ ((TE1000*)aPtr)->iRxDfc.Add(); }
 	void LogFrame(const TUint8* aF, TInt aLen);
 public:
 	TLinAddr iMmio;
@@ -83,7 +86,9 @@ public:
 	TInt iCur;								// the slot ReceiveFrame copies from
 	TDfc iRxDfc;
 	NTimer iPoll;
-	TE1000() : iMissedLogs(0), iRxDfc(RxDfcFn, this, 1), iPoll(PollFn, this) {}
+	TBool iRefused;							// ReceiveFrame: the LDD had no buffer for the slot iCur
+	NTimer iRetry;
+	TE1000() : iMissedLogs(0), iRxDfc(RxDfcFn, this, 1), iPoll(PollFn, this), iRefused(EFalse), iRetry(RetryFn, this) {}
 	};
 static TE1000* TheNic;
 
@@ -241,7 +246,10 @@ public:
 	virtual TInt ReceiveFrame(TBuf8<KMaxEthernetPacket+32>& aBuffer, TBool aOkToUse)
 		{
 		if (!aOkToUse)
-			return KErrGeneral;								// the LDD is out of buffers: frame dropped
+			{
+			TheNic->iRefused = ETrue;						// the LDD is out of buffers: RxDfcFn keeps the frame
+			return KErrGeneral;
+			}
 		const SRxDesc& d = ((SRxDesc*)(TheNic->iDma + KRxRingOff))[TheNic->iCur];
 		const TInt len = Min((TInt)d.iLength, aBuffer.MaxLength());	// SECRC: no FCS in it
 		aBuffer.Copy(TheNic->iDma + KRxBufOff + TheNic->iCur*KBuf, len);
@@ -261,7 +269,6 @@ void TE1000::RxDfcFn(TAny* aPtr)
 		SRxDesc& d = rx[n.iRxNext];
 		if (!(d.iStatus & KDescDd))
 			break;
-		++n.iRxFrames;
 		if ((d.iStatus & KRxEop) && !d.iErrors)
 			{
 			if (n.iLogged < 6)								// bounded: the self-test's view
@@ -269,9 +276,16 @@ void TE1000::RxDfcFn(TAny* aPtr)
 			if (n.iPdd && n.iPdd->iLdd && n.iStarted)
 				{
 				n.iCur = n.iRxNext;
+				n.iRefused = EFalse;
 				n.iPdd->ReceiveIsr();						// the LDD pulls it with ReceiveFrame()
+				if (n.iRefused)
+					{
+					n.iRetry.OneShot(NKern::TimerTicks(1));
+					break;
+					}
 				}
 			}
+		++n.iRxFrames;
 		d.iStatus = 0;										// the slot goes back to the card
 		n.SetReg(ERdt, n.iRxNext);
 		n.iRxNext = (n.iRxNext + 1) % KRxN;

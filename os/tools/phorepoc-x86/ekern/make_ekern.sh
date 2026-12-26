@@ -199,8 +199,9 @@ $CXX $DEFS $INCS $PRE -c "$EK/xk_power.cpp" -o "$OUT/xk_power.o"
 $CXX $DEFS $INCS $PRE -I "$OUT" -c "$EK/xk_keyboard.cpp" -o "$OUT/xk_keyboard.o"
 $CXX $DEFS $INCS $PRE -c "$EK/xk_absmouse.cpp" -o "$OUT/xk_absmouse.o"
 $CXX $DEFS $INCS $PRE -c "$EK/xk_timesync.cpp" -o "$OUT/xk_timesync.o"
-# X4.47: the e1000 NIC (PDD) + the REAL Ethernet LDD (unmodified; only its entry point is renamed)
-$CXX $DEFS $INCS $MED $PRE -DCreateLogicalDevice=CreateLogicalDevice_enet -c "$EKA/drivers/ethernet/d_ethernet.cpp" -o "$OUT/d_ethernet.o"
+# X4.47: the e1000 NIC (PDD) + the REAL Ethernet LDD (its entry point renamed; a corrected copy: a frame only goes to a read
+# whose message has reached the driver, or it is lost with more than one CPU)
+$CXX $DEFS $INCS $MED $PRE -DCreateLogicalDevice=CreateLogicalDevice_enet -c "$EK/d_ethernet.cpp" -o "$OUT/d_ethernet.o"
 $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_e1000.cpp" -o "$OUT/xk_e1000.o"
 # Open C pipe(): the REAL pipe LDD (unmodified; entry points renamed) as the built-in device pipelib.ldd
 $CXX $DEFS $INCS $MED $PRE -I "$EKA/drivers/pipe" -DCreateLogicalDevice=CreateLogicalDevice_pipe -DKernelModuleEntry=KernelModuleEntry_pipe -c "$EKA/drivers/pipe/dpipe.cpp" -o "$OUT/dpipe.o"
