@@ -90,6 +90,26 @@ static TUint32 Cpu0PmStart;
 static TUint64 Cpu0PhasePm, Cpu0CarryPm;
 static TBool SwallowTimerIrq;			// PM mode: a sleep-timer interrupt still pending at a wake by another interrupt (counted)
 static inline TUint32 PmTmrRead()		{ TUint32 v; asm volatile("in eax, dx" : "=a"(v) : "d"(PmTmrPort)); return v & PmTmrMask; }
+static void PmTmrLook()					// once: is there an ACPI PM timer
+	{
+	if (PmTmrLooked)
+		return;
+	PmTmrLooked = ETrue;
+	const TUint32 w = (TUint32)Kern::SuperPage().iReserved[KX64SuperPm1Evt];
+	if (const TUint32 off = (w >> KX64PmTmrOffShift) & KX64PmTmrOffMask)
+		{ PmTmrPort = (TUint16)((w & 0xFFFF) + off); PmTmrMask = (w & KX64PmTmr32) ? 0xFFFFFFFFu : 0x00FFFFFFu; }
+	}
+// The ticks counted while cpu 0 works follow the PM timer too. The local-APIC period comes from one 10 ms measurement at the start and,
+// under VirtualBox, the counter itself lags: the clock of a busy system lost 2.3 % (1.4 s a minute, 2026-12-27). Every KPmSyncTicks
+// ticks what the PM timer says is compared with the ticks run since the last time, sleeps included: missing ones run now, too many are
+// taken off again, every second tick (the clock goes at half speed for that long, it does not stand).
+const TUint32 KPmSyncTicks = 128;
+const TInt KPmSyncMaxSkip = 2000;		// ... with a 32-bit timer; a 24-bit one wraps after 4.7 s, so in a longer stall it says too little:
+const TInt KPmSyncMaxSkip24 = 100;		// more ticks too many than this = start again from here
+static TBool PmSyncOn;
+static TUint32 PmSyncLast, PmSyncTicks;	// PmSyncTicks: also counts a tick taken off, it had its time earlier
+static TInt PmSyncSkip;					// ticks still to be taken off
+static TUint64 PmSyncAcc;				// PM counts x 1000 not yet turned into ticks
 static void SmpWatchdog(TSubScheduler& aSS)
 	{
 	static TUint32 lastSeen[KMaxCpus], stalled[KMaxCpus], fired[KMaxCpus];
@@ -123,6 +143,7 @@ static void SystemTick(TSubScheduler& aSS)
 		{
 		Tick0Tsc = Rdtsc();
 		++X64_TickCount;
+		++PmSyncTicks;
 		// bounded heartbeat so the tick is observable on the serial log: once a second for 5 s, then
 		// every 10 s up to 60 lines -- "current nanothread" says busy vs idle on a long boot (X4.27)
 		static TUint32 shown = 0, next = 1000;
@@ -140,6 +161,30 @@ static void SystemTick(TSubScheduler& aSS)
 	NThreadBase* t = aSS.iCurrentThread;
 	if (t && t->iTime > 0 && --t->iTime == 0)
 		aSS.iRescheduleNeededFlag = TRUE;	// timeslice used up: round-robin at this priority
+	}
+
+static void PmSync(TSubScheduler& aSS)	// cpu 0, in its timer interrupt
+	{
+	if (!TimerQReady || (PmSyncOn && PmSyncTicks < KPmSyncTicks))
+		return;
+	PmTmrLook();
+	if (!PmTmrPort)
+		return;
+	const TUint32 now = PmTmrRead();
+	if (!PmSyncOn)
+		{ PmSyncOn = ETrue; PmSyncLast = now; PmSyncTicks = 0; return; }
+	PmSyncAcc += (TUint64)((now - PmSyncLast) & PmTmrMask) * 1000;
+	PmSyncLast = now;
+	const TUint32 due = (TUint32)(PmSyncAcc / KPmHz);
+	PmSyncAcc %= KPmHz;
+	const TInt missing = (TInt)(due - PmSyncTicks) - PmSyncSkip;
+	PmSyncSkip = 0;
+	if (missing > 0)
+		for (TInt i = 0; i < missing && i < 1000; ++i)
+			SystemTick(aSS);
+	else if (missing >= -(PmTmrMask == 0xFFFFFFFFu ? KPmSyncMaxSkip : KPmSyncMaxSkip24))
+		PmSyncSkip = -missing;
+	PmSyncTicks = 0;
 	}
 
 // CPU exception -> the kernel's own handler, Exc::Dispatch (kernel/x86/ckernel.cpp): magic handler,
@@ -456,7 +501,14 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 		if (!caughtUp && SwallowTimerIrq && ss.iCpuNum == 0)
 			{ SwallowTimerIrq = EFalse; caughtUp = ETrue; }
 		if (!caughtUp)						// (the one-shot's expiry is counted by the catch-up)
-			SystemTick(ss);
+			{
+			if (ss.iCpuNum == 0 && PmSyncSkip && (PmSyncTicks & 1))
+				{ --PmSyncSkip; ++PmSyncTicks; Tick0Tsc = Rdtsc(); }
+			else
+				SystemTick(ss);
+			if (ss.iCpuNum == 0)
+				PmSync(ss);
+			}
 		}
 	else if (vec == RESCHED_IPI_VECTOR)
 		{
@@ -604,13 +656,7 @@ extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle)	// NKIdle, i
 	TUint32 cur = LapicRd(0x390);			// the periodic count still to go in this period
 	if (cur > LapicCountsPerMs)
 		cur = LapicCountsPerMs;
-	if (!PmTmrLooked)
-		{
-		PmTmrLooked = ETrue;
-		const TUint32 w = (TUint32)Kern::SuperPage().iReserved[KX64SuperPm1Evt];
-		if (const TUint32 off = (w >> KX64PmTmrOffShift) & KX64PmTmrOffMask)
-			{ PmTmrPort = (TUint16)((w & 0xFFFF) + off); PmTmrMask = (w & KX64PmTmr32) ? 0xFFFFFFFFu : 0x00FFFFFFu; }
-		}
+	PmTmrLook();
 	Cpu0Phase = (LapicCountsPerMs - cur) + Cpu0Carry;
 	Cpu0PhasePm = (TUint64)(LapicCountsPerMs - cur) * KPmHz / LapicCountsPerMs;
 	__atomic_store_n(&Cpu0Tickless, ETrue, __ATOMIC_SEQ_CST);
