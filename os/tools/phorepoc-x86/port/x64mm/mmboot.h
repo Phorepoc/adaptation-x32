@@ -168,4 +168,10 @@ const TInt KPageColourShift=0;
 const TInt KPageColourCount=(1<<KPageColourShift);
 const TInt KPageColourMask=KPageColourCount-1;
 
+/**
+PHOREPOC: with COARSE_GRAINED_TLB_MAINTENANCE, unmapping pages of a memory object invalidates the entries of the processes that map it
+(InvalidateTLBForAsid: an interrupt only to the CPUs that can hold them), not everything on every CPU.
+*/
+#define TLB_MAINTENANCE_PER_PROCESS
+
 #endif	// __MMBOOT_H__

@@ -30,6 +30,7 @@
 #include "mmu.h"
 #include "mpager.h"
 #include "mpdalloc.h"
+#include "../x64ekern/x64_root.h"
 
 
 TPte PteGlobal;	// =0x100 on processors which support global pages, 0 on processors which don't
@@ -76,6 +77,7 @@ public:
 	TTLBIPI();
 	static void InvalidateForPagesIsr(TGenericIPI*);
 	static void LocalInvalidateIsr(TGenericIPI*);
+	static void ProcessIsr(TGenericIPI*);
 	static void InvalidateIsr(TGenericIPI*);
 	static void WaitAndInvalidateIsr(TGenericIPI*);
 	void AddAddress(TLinAddr aAddr);
@@ -95,6 +97,14 @@ void TTLBIPI::LocalInvalidateIsr(TGenericIPI*)
 	{
 	TRACE2(("TLBLocInv"));
 	DoLocalInvalidateTLB();
+	}
+
+// PHOREPOC x64: for InvalidateTLBForAsid
+void TTLBIPI::ProcessIsr(TGenericIPI*)
+	{
+	TRACE2(("TLBProcInv"));
+	if (!X64_LeaveAddressSpaceIfIdle())
+		DoLocalInvalidateTLB();
 	}
 
 void TTLBIPI::InvalidateIsr(TGenericIPI*)
@@ -179,7 +189,34 @@ void InvalidateTLBForAsid(TUint aAsid)
 	if(aAsid==KKernelOsAsid)
 		InvalidateTLB();
 	else
+		{
+#ifdef __SMP__
+		// PHOREPOC x64: an interrupt to every other CPU, and the wait for it, cost more than the work that called for them (a heap that
+		// grows and shrinks by a page). Only CPUs that can hold entries of this address space get one (SX64CpuSpace, x64_root.h).
+		TTLBIPI ipi;
+		NKern::Lock();
+		DoLocalInvalidateTLB();
+		__e32_memory_barrier();			// the page table changes are visible before the state of the other CPUs is read
+		const TInt self = NKern::CurrentCpu();
+		const TUint32 accept = TheScheduler.iIpiAcceptCpus;
+		TUint32 cpus = 0;
+		for (TInt i = 0; i < NKern::NumberOfCpus(); ++i)
+			{
+			if (i == self || !(accept & (1u << i)))
+				continue;
+			const TUint32 loaded = X64_CpuSpace[i].iLoaded;
+			if (loaded == 0 || loaded == aAsid + 1 || X64_CpuSpace[i].iAliases)
+				cpus |= 1u << i;
+			}
+		if (cpus)
+			ipi.Queue(&TTLBIPI::ProcessIsr, cpus);
+		NKern::Unlock();
+		if (cpus)
+			ipi.WaitCompletion();
+#else
 		LocalInvalidateTLB();
+#endif
+		}
 	}
 
 
@@ -674,6 +711,8 @@ TInt DMemModelThread::Alias(TLinAddr aAddr, DMemModelProcess* aProcess, TInt aSi
 #ifdef __SMP__
 			__NK_ASSERT_DEBUG(iCpuRestoreCookie==-1);
 			iCpuRestoreCookie = NKern::FreezeCpu();	// temporarily lock current thread to this processor
+			++X64_CpuSpace[NKern::CurrentCpu()].iAliases;	// PHOREPOC x64: before the alias is mapped (InvalidateTLBForAsid)
+			__e32_memory_barrier();
 #endif
 			}
 		iAliasPde = pde;
@@ -741,6 +780,7 @@ void DMemModelThread::DoRemoveAlias(TLinAddr aAddr)
 	iAliasLink.Deque();
 #ifdef __SMP__
 	__NK_ASSERT_DEBUG(iCpuRestoreCookie>=0);
+	--X64_CpuSpace[NKern::CurrentCpu()].iAliases;	// PHOREPOC x64: after the last entry of the alias is gone
 	NKern::EndFreezeCpu(iCpuRestoreCookie);
 	iCpuRestoreCookie = -1;
 #endif

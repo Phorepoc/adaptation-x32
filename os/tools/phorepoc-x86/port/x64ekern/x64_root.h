@@ -12,6 +12,17 @@ struct SX64CpuRoot
 	};
 extern SX64CpuRoot X64_CpuRoot[KMaxCpus];
 
+// Which user memory a CPU can have in its TLB. A change to one process's page tables concerns only the CPUs that have its address space
+// loaded, and those on which a thread looks into another process through the IPC alias window (InvalidateTLBForAsid, xmmu.cpp).
+// Each CPU writes its own entry only.
+struct SX64CpuSpace
+	{
+	volatile TUint32 iLoaded;		// os asid of the loaded address space + 1; 0 = unknown (start-up, or in the middle of a switch)
+	volatile TUint32 iAliases;		// threads of this CPU with a live alias; changed under the MMU lock by threads frozen to the CPU
+	} __attribute__((aligned(64)));
+extern SX64CpuSpace X64_CpuSpace[KMaxCpus];
+TBool X64_LeaveAddressSpaceIfIdle();			// xe_mmu.cpp
+
 // Bootstrap hand-over (xboot.cpp): SSuperPageBase::iReserved[0] = physical, [1] = linear address of
 // the root area; CPU n owns two pages there: PML4 at +n*0x2000, PDPT at +n*0x2000+0x1000.
 const TInt KX64SuperRootPhys = 0;
