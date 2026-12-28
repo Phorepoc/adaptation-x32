@@ -32,8 +32,8 @@ KSTAMP=$OUT/kernel-objs.stamp
 git_head() { local g="$1/.git" h; h=$(cat "$g/HEAD" 2>/dev/null); case "$h" in "ref: "*) cat "$g/${h#ref: }" 2>/dev/null \
   || grep -m1 " ${h#ref: }\$" "$g/packed-refs" 2>/dev/null | cut -d' ' -f1;; *) echo "$h";; esac; }
 KKEY="UB=${UARTBATCH:-0} DBG=${DBG:-1} FAIL_DLLDATA=${FAIL_DLLDATA:-} KHS=$(git_head $KHS)"
-# TIER= (a headless kernel, below) keeps every thread's processor time, for its monitor
-[ -z "${TIER:-}" ] || { export KDEFS="-DMONITOR_THREAD_CPU_TIME"; KKEY="$KKEY $KDEFS"; }
+# RThread::GetCpuTime() answers with every thread's processor time (top, a headless kernel's monitor)
+export KDEFS="-DMONITOR_THREAD_CPU_TIME"; KKEY="$KKEY $KDEFS"
 if [ "${KCLEAN:-0}" != 1 ] && [ -f "$KSTAMP" ] && [ "$(cat "$KSTAMP")" = "$KKEY" ] && [ -d $KOUT/ekern-census-flexible/obj ] \
    && [ -z "$(find -L "$PORT" "$EK" "$KINC" -newer "$KSTAMP" -type f 2>/dev/null | head -1)" ]; then
   echo "[1-2/5] nkernSMP + ekern objects: unchanged since the last build ($KKEY) -- reused"
@@ -101,9 +101,9 @@ if [ -n "${SCREEN:-}" ] && { [ "${SCALE:-2}" -gt 1 ] || { [ "${SCALE:-2}" = 1 ] 
   SCREENDEF="$SCREENDEF -DXK_SCALE=${SCALE:-2}"
 fi
 DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D__IN_KERNEL__ \
-      -D_UNICODE $DBGDEF -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_UART_BATCH=${UARTBATCH:-0} -DXK_DEBUG_NMI=${NMI:-0} -DXK_FB_SHADOW=${FBSHADOW:--1} -DXK_DUMP_AT=${DUMP:-0} -DXK_SLIDE_CLOSED=${SLIDE:-0} -DXK_DISK_AS_D=${DISK_AS_D:-0} $SCREENDEF -D__SMP__ -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE $USBDEF"
+      -D_UNICODE $DBGDEF -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_UART_BATCH=${UARTBATCH:-0} -DXK_DEBUG_NMI=${NMI:-0} -DXK_FB_SHADOW=${FBSHADOW:--1} -DXK_DUMP_AT=${DUMP:-0} -DXK_SLIDE_CLOSED=${SLIDE:-0} -DXK_DISK_AS_D=${DISK_AS_D:-0} $SCREENDEF -D__SMP__ -DMONITOR_THREAD_CPU_TIME -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE $USBDEF"
 if [ "$TL" -gt 0 ]; then
-  DEFS="$DEFS -DXK_HEADLESS=$TL -DMONITOR_THREAD_CPU_TIME${KHEAP_MIN:+ -DXK_KHEAP_MIN=$KHEAP_MIN}${KHEAP_MAX:+ -DXK_KHEAP_MAX=$KHEAP_MAX}${CRASH_RESTART:+ -DXK_CRASH_RESTART=$CRASH_RESTART}"
+  DEFS="$DEFS -DXK_HEADLESS=$TL${KHEAP_MIN:+ -DXK_KHEAP_MIN=$KHEAP_MIN}${KHEAP_MAX:+ -DXK_KHEAP_MAX=$KHEAP_MAX}${CRASH_RESTART:+ -DXK_CRASH_RESTART=$CRASH_RESTART}"
 fi
 INCS="-I $PORT/x64smp -I $EKA/include/nkernsmp -I $EKA/include/nkernsmp/x86 -I $EKA/include \
       -I $EKA/include/kernel -I $EKA/include/kernel/x86 -I $EKA/include/memmodel/epoc \

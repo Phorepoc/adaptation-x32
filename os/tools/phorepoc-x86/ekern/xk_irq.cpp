@@ -569,6 +569,12 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 	}
 
 TUint32 X64_TscPerMs;					// TSC cycles per ms, measured with the local-APIC calibration
+// the rate of NKern::Timestamp() for x64s_ncutils.cpp (32 bits there), hence of the threads' processor times
+extern "C" TUint64 ktsc_hz()
+	{
+	const TUint64 hz = (TUint64)X64_TscPerMs * 1000;
+	return hz > KMaxTUint32 ? KMaxTUint32 : hz;
+	}
 
 // Count local-APIC timer decrements over a 10 ms PIT channel-2 one-shot.
 static TUint32 CalibrateLapicTimerPerMs()
