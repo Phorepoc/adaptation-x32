@@ -101,6 +101,8 @@ for tu in $TUS; do
   # a change to one process's page tables is told only to the CPUs that can hold them (marked-delta copies)
   [ "$tu" = memmodel/epoc/flexible/mmu/mobject.cpp ] && src="$PORT/x64mm/mobject.cpp"
   [ "$tu" = memmodel/epoc/flexible/mmu/mmapping.cpp ] && src="$PORT/x64mm/mmapping.cpp"
+  # cancelling a timer waits for an expiry handler that is on its way (marked-delta copy)
+  [ "$tu" = kernel/stimer.cpp ] && src="$PORT/x64mm/stimer.cpp"
   # X4.44: FindRomCode never hands back a ROM code segment whose load failed (marked-delta copy)
   [ "$tu" = memmodel/epoc/pcodeseg.cpp ] && src="$PORT/x64mm/pcodeseg.cpp"
   if $CXX $DEFS $XD $INCS $PRE -c "$src" -o "$o" 2>"$log"; then
