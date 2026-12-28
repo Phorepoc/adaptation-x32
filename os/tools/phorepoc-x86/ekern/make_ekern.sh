@@ -31,7 +31,7 @@ KSTAMP=$OUT/kernel-objs.stamp
 # the key; walking all of kernelhwsrv through the Windows bind mount for a -newer test cost ~7 s per run
 git_head() { local g="$1/.git" h; h=$(cat "$g/HEAD" 2>/dev/null); case "$h" in "ref: "*) cat "$g/${h#ref: }" 2>/dev/null \
   || grep -m1 " ${h#ref: }\$" "$g/packed-refs" 2>/dev/null | cut -d' ' -f1;; *) echo "$h";; esac; }
-KKEY="UB=${UARTBATCH:-0} DBG=${DBG:-1} FAIL_DLLDATA=${FAIL_DLLDATA:-} KHS=$(git_head $KHS)"
+KKEY="DBG=${DBG:-1} FAIL_DLLDATA=${FAIL_DLLDATA:-} KHS=$(git_head $KHS)"
 # RThread::GetCpuTime() answers with every thread's processor time (top, a headless kernel's monitor)
 export KDEFS="-DMONITOR_THREAD_CPU_TIME"; KKEY="$KKEY $KDEFS"
 if [ "${KCLEAN:-0}" != 1 ] && [ -f "$KSTAMP" ] && [ "$(cat "$KSTAMP")" = "$KKEY" ] && [ -d $KOUT/ekern-census-flexible/obj ] \
@@ -52,8 +52,8 @@ grep -q "0 FAIL" "$OUT/census.log" || { grep -E "FAIL" "$OUT/census.log" | head;
 grep -q "^  FAIL " "$OUT/census.log" && { grep -A3 "^  FAIL " "$OUT/census.log" | head -12; exit 1; }
 mv "$KSTAMP.new" "$KSTAMP"
 fi
-# the only symbols the kernel objects may still want are the ones xk_entry.cpp (and xk_threaddump.cpp: X64_CrashWho, X64_CrashEnd) supply; xk_irq.cpp: PushExcInfoOnUserStack; xk_irq.cpp: X64_IdleTickStop/Start, X64_IdleKickCpu0 (x64s_ncutils.cpp idle)
-if grep -v -x -e "DebugOutputChar(unsigned int)" -e "KPrintf(char const\*, ...)" -e __code_base -e __utext_base -e X64_CrashWho -e X64_CrashEnd -e X64_IdleTickStop -e X64_IdleTickStart -e X64_IdleKickCpu0 -e "PushExcInfoOnUserStack(TX86ExcInfo\*, int)" $KOUT/ekern-census-flexible/undefined.txt | grep -q .; then
+# the only symbols the kernel objects may still want are the ones xk_entry.cpp (and xk_threaddump.cpp: X64_CrashWho, X64_CrashEnd) supply; xk_serial.cpp: X64SerialSync; xk_irq.cpp: PushExcInfoOnUserStack; xk_irq.cpp: X64_IdleTickStop/Start, X64_IdleKickCpu0 (x64s_ncutils.cpp idle)
+if grep -v -x -e "DebugOutputChar(unsigned int)" -e "KPrintf(char const\*, ...)" -e "X64SerialSync()" -e __code_base -e __utext_base -e X64_CrashWho -e X64_CrashEnd -e X64_IdleTickStop -e X64_IdleTickStart -e X64_IdleKickCpu0 -e "PushExcInfoOnUserStack(TX86ExcInfo\*, int)" $KOUT/ekern-census-flexible/undefined.txt | grep -q .; then
   echo "unexpected undefined symbols:"; head -20 $KOUT/ekern-census-flexible/undefined.txt; exit 1
 fi
 KOBJ=$KOUT/ekern-census-flexible/obj
@@ -101,7 +101,7 @@ if [ -n "${SCREEN:-}" ] && { [ "${SCALE:-2}" -gt 1 ] || { [ "${SCALE:-2}" = 1 ] 
   SCREENDEF="$SCREENDEF -DXK_SCALE=${SCALE:-2}"
 fi
 DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D__IN_KERNEL__ \
-      -D_UNICODE $DBGDEF -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_UART_BATCH=${UARTBATCH:-0} -DXK_DEBUG_NMI=${NMI:-0} -DXK_FB_SHADOW=${FBSHADOW:--1} -DXK_DUMP_AT=${DUMP:-0} -DXK_SLIDE_CLOSED=${SLIDE:-0} -DXK_DISK_AS_D=${DISK_AS_D:-0} $SCREENDEF -D__SMP__ -DMONITOR_THREAD_CPU_TIME -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE $USBDEF"
+      -D_UNICODE $DBGDEF -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_DEBUG_NMI=${NMI:-0} -DXK_FB_SHADOW=${FBSHADOW:--1} -DXK_DUMP_AT=${DUMP:-0} -DXK_SLIDE_CLOSED=${SLIDE:-0} -DXK_DISK_AS_D=${DISK_AS_D:-0} $SCREENDEF -D__SMP__ -DMONITOR_THREAD_CPU_TIME -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE $USBDEF"
 if [ "$TL" -gt 0 ]; then
   DEFS="$DEFS -DXK_HEADLESS=$TL${KHEAP_MIN:+ -DXK_KHEAP_MIN=$KHEAP_MIN}${KHEAP_MAX:+ -DXK_KHEAP_MAX=$KHEAP_MAX}${CRASH_RESTART:+ -DXK_CRASH_RESTART=$CRASH_RESTART}"
 fi
@@ -156,6 +156,7 @@ esac
 if [ "$OBJS_OK" = 0 ]; then
 $CXX $DEFS $INCS $PRE -c "$EK/xboot.cpp"    -o "$OUT/xboot.o"
 $CXX $DEFS $INCS $PRE -c "$EK/xk_entry.cpp" -o "$OUT/xk_entry.o"
+$CXX $DEFS $INCS $PRE -c "$EK/xk_serial.cpp" -o "$OUT/xk_serial.o"
 $CXX $DEFS $INCS $PRE -c "$EK/xk_irq.cpp"   -o "$OUT/xk_irq.o"
 $CXX $DEFS $INCS $PRE -c "$EK/xk_smp.cpp"   -o "$OUT/xk_smp.o"
 # X4.21: device interrupts. The REAL IA-32 IOAPIC/local-APIC half of NIrq (nkernsmp/x86/ncirq.cpp,
@@ -326,7 +327,7 @@ if [ "$TL" -gt 0 ]; then
 fi
 NK=$KOUT/nkernsmp
 ld -m elf32_x86_64 -n -z max-page-size=0x1000 -T "$EK/ekern.lds" -Map "$OUT/ekern.map" -o "$OUT/ekern.elf32" \
-   "$OUT/boot.o" "$OUT/xboot.o" "$OUT/xk_entry.o" "$OUT/xk_irq.o" "$OUT/xk_smp.o" "$OUT/ncirq.o" "$OUT/xk_interrupt.o" "$OUT/xk_aptramp.o" "$OUT/xk_minisec.o" "$OUT/xk_uimage.o" "$OUT/exstart.o" "$OUT/xk_vectors.o" \
+   "$OUT/boot.o" "$OUT/xboot.o" "$OUT/xk_entry.o" "$OUT/xk_serial.o" "$OUT/xk_irq.o" "$OUT/xk_smp.o" "$OUT/ncirq.o" "$OUT/xk_interrupt.o" "$OUT/xk_aptramp.o" "$OUT/xk_minisec.o" "$OUT/xk_uimage.o" "$OUT/exstart.o" "$OUT/xk_vectors.o" \
    "${DRVOBJS[@]}" $USBOBJS $I915OBJS "$KOBJ"/*.o \
    $NK/nklib.o $NK/nkern.o $NK/nkerns.o $NK/sched.o $NK/dfcs.o $NK/nk_timer.o $NK/nk_irq.o $NK/nk_bal.o \
    $NK/x64s_atomics.o $NK/x64s_ncutils.o $NK/x64s_ncsched.o $NK/x64_ctxsw.o 2>"$OUT/ld.log" \

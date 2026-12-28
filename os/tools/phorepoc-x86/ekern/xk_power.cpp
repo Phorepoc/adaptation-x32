@@ -55,12 +55,14 @@ public:
 #ifdef XK_DISKLOG
 void X64DiskLogFinalFlush();					// xk_disklog.cpp
 #endif
+void X64SerialSync();						// xk_serial.cpp: the last lines before the power goes
 void DX64PowerController::PowerDown(TTimeK /*aWakeupTime*/)
 	{
 	if (iTargetState == EPwStandby)
 		return;										// the wakeup event already happened
 	const TBool off = (iTargetState == EPwOff);
 	Kern::Printf("[power] %s", off ? "switch off (ACPI S5)" : "restart");
+	X64SerialSync();
 #ifdef XK_DISKLOG
 	X64DiskLogFinalFlush();						// the rig: the last lines to the disk log before the power goes
 #endif

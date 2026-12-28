@@ -36,25 +36,10 @@ static inline void outb(TUint16 aPort, TUint8 aVal)
 static inline TUint8 inb(TUint16 aPort)
 	{ TUint8 v; __asm__ __volatile__("in al, dx" : "=a"(v) : "d"(aPort)); return v; }
 
-#ifdef XK_LOGRING
-void X64LogChar(TUint aChar);				// xk_logring.cpp: the same bytes to the rig's log ring (NETLOG / DISKLOG)
-#endif
-void DebugOutputChar(TUint aChar)
-	{
-#ifdef XK_LOGRING
-	X64LogChar(aChar);
-#endif
-#if XK_UART_BATCH
-	// 16550 with FIFOs (FCR=0xC7): THRE = the transmit FIFO is empty, so after one poll 16 bytes may follow with no status read.
-	// Under a hypervisor every port access is a VM exit: ~1 exit per byte instead of 2 (UARTBATCH=1 in make_ekern.sh).
-	static volatile TUint32 sCount;
-	if ((sCount++ & 15) == 0)
-		for (TInt i=0; i<100000 && !(inb(0x3FD)&0x20); ++i) {}
-#else
-	for (TInt i=0; i<100000 && !(inb(0x3FD)&0x20); ++i) {}
-#endif
-	outb(0x3F8, (TUint8)aChar);
-	}
+// (xk_serial.cpp)
+void DebugOutputChar(TUint aChar);
+void X64SerialStart();
+void X64SerialSync();
 // The nanokernel's debug printf (IA-32: cutils.cia KPrintf, a jump into Kern::Printf). Debug
 // kernels reference it from the nkern trace macros.
 void KPrintf(const char* aFmt, ...)
@@ -221,6 +206,7 @@ extern "C" void X64_EarlyTrap(SX64TrapFrame* aFrame)
 	{
 	TUint64 cr2;
 	__asm__ __volatile__("mov %0, cr2" : "=r"(cr2));
+	X64SerialSync();
 	Put("\n[FAULT] ekern early trap -- HALTED\n");
 	Line("vector", aFrame->iVector);  Line("error ", aFrame->iError);
 	Line("rip   ", aFrame->iRip);     Line("cr2   ", cr2);
@@ -507,6 +493,7 @@ extern "C" TInt X64ExtensionEntry(TInt aReason)
 		return KErrNone;
 	X64StartPower();					// X4.74: before the drivers -- SSM off/restart need it
 	PheKLogInstall();
+	X64SerialStart();
 	X64StartMediaExtensions();
 	X64StartDisplay();
 	X64StartKeyboard();

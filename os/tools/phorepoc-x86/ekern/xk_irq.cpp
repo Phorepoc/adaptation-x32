@@ -140,12 +140,14 @@ static void SmpWatchdog(TSubScheduler& aSS)
 		}
 	}
 
+void X64SerialTick();				// xk_serial.cpp
 static void SystemTick(TSubScheduler& aSS)
 	{
 	if (aSS.iCpuNum == 0)
 		{
 		Tick0Tsc = Rdtsc();
 		++X64_TickCount;
+		X64SerialTick();
 		++PmSyncTicks;
 #ifndef XK_HEADLESS		// (the serial line is the monitor's)
 		// bounded heartbeat so the tick is observable on the serial log: once a second for 5 s, then
