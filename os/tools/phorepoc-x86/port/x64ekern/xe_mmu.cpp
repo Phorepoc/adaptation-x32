@@ -12,6 +12,8 @@
 
 #include <x86_mem.h>
 #include "x64_root.h"
+#include <u32std.h>
+#include "x64_threaddata.h"
 
 extern "C" TSubScheduler& SubScheduler();		// x64s_ncutils.cpp
 
@@ -104,6 +106,10 @@ extern "C" void X64_ProcessSwitch(NThreadBase* aNew)
 		ss.iAddressSpace = p;
 		}
 	DMemModelThread* t = (DMemModelThread*)_LOFF(aNew, DThread, iNThread);
+#ifdef __USERSIDE_THREAD_DATA__
+	if (p && (t->iFlags & KThreadFlagLocalThreadDataValid))
+		X64_SetThreadData(t);
+#endif
 	if (t->iAliasLinAddr)
 		{	// an IPC alias was live when this thread was switched out: restore its PDE
 		TInt irq = NKern::DisableAllInterrupts();	// vs the alias-removal IPI (flexible/x86/xsched.cia)

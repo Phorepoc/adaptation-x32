@@ -169,6 +169,7 @@ void X64_ExcTrapLeave(TExcTrap* aTrap)
 	}
 }
 
+#include "x64_threaddata.h"
 #include "xe_exctrap_asm.h"		// X64_SAVE_NONVOLATILE / X64_RESUME_NONVOLATILE (run-tested: exctrap_test.c)
 
 EXPORT_C __attribute__((naked)) TInt TExcTrap::Trap()
@@ -281,7 +282,18 @@ void DThread::EpocThreadFunction(TAny* aPtr)
 	TLinAddr base = t->iUserStackRunAddress;
 	TUint size = (TUint)t->iUserStackSize & ~0xFu;
 	memset((TAny*)base, 0x29, size);
-	TLinAddr sp = (base + size - (TUint)info.iTotalSize) & ~(TLinAddr)0xF;
+	TLinAddr top = base + size;
+#ifdef __USERSIDE_THREAD_DATA__
+	// kernel/arm/ckernel.cia: TLocalThreadData at the very top of the stack, zeroed, with the thread's id
+	const TLinAddr data = X64_ThreadDataBlock(t);
+	top = data - KX64ThreadDataHeader;
+	memclr((TAny*)top, KX64ThreadDataHeader + KLocalThreadDataSize);
+	*(TLinAddr*)top = data;
+	((TLocalThreadData*)data)->iThreadId = t->iId;
+	t->iFlags |= KThreadFlagLocalThreadDataValid;		// from here every switch to this thread sets the register
+	X64_SetThreadData(t);
+#endif
+	TLinAddr sp = (top - (TUint)info.iTotalSize) & ~(TLinAddr)0xF;
 	memcpy((TAny*)sp, &info, info.iTotalSize);
 	DProcess* p = t->iOwningProcess;
 	TBool first = (t->iFlags & KThreadFlagOriginal);
