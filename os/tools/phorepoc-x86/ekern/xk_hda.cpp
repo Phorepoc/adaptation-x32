@@ -7,10 +7,9 @@
 // QEMU / VirtualBox configurations. The controller is found by its PCI CLASS (0x0403), not by id.
 //
 // Written from the Intel High Definition Audio Specification, revision 1.0a (register map, verbs, widget model,
-// buffer descriptor list) and checked against the BSD/MIT-licensed drivers named in
-// docs/phorepoc/research/hda-linux-modern.md (FreeBSD snd_hda, OpenBSD azalia, Haiku hda, SerenityOS IntelHDA).
-// No GPL source (Linux, QEMU, VirtualBox) was copied: those were read for behaviour only. Provenance of the design
-// decisions is in docs/phorepoc/hda.md of the private repository.
+// buffer descriptor list) and checked against the BSD/MIT-licensed drivers
+// (FreeBSD snd_hda, OpenBSD azalia, Haiku hda, SerenityOS IntelHDA).
+// No GPL source (Linux, QEMU, VirtualBox) was copied: those were read for behaviour only.
 //
 // Shape:
 //  - MMIO BAR0 (16 KB), mapped as xk_e1000.cpp does. Controller reset, then CORB/RIRB for the codec commands, with

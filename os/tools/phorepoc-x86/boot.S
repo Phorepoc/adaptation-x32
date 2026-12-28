@@ -3,8 +3,8 @@
 
 /* boot.S -- Phorepoc x86_64 bring-up: multiboot2 entry -> long mode -> kmain.
  *
- * This is NET-NEW authoring (Symbian/EKA2 has no x86 board support anywhere,
- * see docs/phorepoc/multiarch-kernel-port.md). It is the x86_64 analogue of the
+ * This is NET-NEW authoring (Symbian/EKA2 has no x86 board support
+ * anywhere). It is the x86_64 analogue of the
  * ARM tools/qemu-syborg/mini_kernel.S "PHOREPOC KERNEL ALIVE" milestone.
  *
  * GRUB (multiboot2) loads us in 32-bit protected mode, paging off.

@@ -66,7 +66,7 @@ CXX="gcc -mx32 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdinc -
 # (KBOOT=bit1 KMMU=3 KSCHED=5 KPROC=6 KTHREAD=9 KPANIC=31 ...; default KPANIC|KBOOT).
 DBGDEF=""; [ "${DBG:-1}" = 1 ] && DBGDEF="-D_DEBUG"
 # SCREEN=WxH (X4.26): the display HAL reports a centred WxH screen inside the framebuffer (S60: 360x640)
-# USB_HOST=1 (usb-host-plan.md, PC P1): the FreeBSD USB host on the xHCI controller (tools/phorepoc-x86/usbhost): off by default
+# USB_HOST=1: the FreeBSD USB host on the xHCI controller (tools/phorepoc-x86/usbhost): off by default
 # CRASH_RESTART=N (with TIER): N seconds after the report of a kernel crash the machine restarts; 0 or unset = it stops there.
 # TIER=kernel|files|network: a headless kernel (recipes/kernel.sh): no display, input, sound, camera or graphics driver
 TIER="${TIER:-}"; TL=0
@@ -93,7 +93,7 @@ SCREENDEF=""; [ -n "${SCREEN:-}" ] && SCREENDEF="-DXK_SCREEN_W=${SCREEN%x*} -DXK
 # display takes the largest scale that fits whatever it got. VirtualBox: vbox_test.sh adds the mode.
 FBDEF=""
 # DYNRES=1 (X4.139, dynamic resolution): SCREEN=WxH is the LARGEST screen WSERV will see (the shadow screen); the display
-# shows its top-left part at 1:1 and follows the host window / HAL requests (xk_display.cpp, docs/phorepoc/dynamic-resolution.md)
+# shows its top-left part at 1:1 and follows the host window / HAL requests (xk_display.cpp)
 [ "${DYNRES:-0}" = 1 ] && { SCALE=1; SCREEN="${SCREEN:-1920x1200}"; SCREENDEF="-DXK_SCREEN_W=${SCREEN%x*} -DXK_SCREEN_H=${SCREEN#*x} -DXK_DYNRES=1"; }
 # SCALE=1 with SCREEN= also asks for a framebuffer of exactly SCREEN (a 640x360 desktop window); DYNRES keeps its own sizes
 if [ -n "${SCREEN:-}" ] && { [ "${SCALE:-2}" -gt 1 ] || { [ "${SCALE:-2}" = 1 ] && [ "${DYNRES:-0}" != 1 ]; }; }; then
@@ -239,7 +239,7 @@ $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_ac97.cpp" -o "$OUT/xk_ac97.o"
 # immediate-command path (ICOI/ICII/ICIS) instead of CORB/RIRB
 $CXX $DEFS $INCS $MED $PRE ${HDADUMP:+-DXK_HDA_DUMP=1} ${HDAIMM:+-DXK_HDA_IMM} -c "$EK/xk_hda.cpp" -o "$OUT/xk_hda.o"
 $CXX $DEFS $INCS $MED $PRE ${SOUND_TEST:+-DSOUND_TEST} -c "$EK/xk_sound.cpp" -o "$OUT/xk_sound.o"
-# camera (camera-plan.md C1): the 2010 shared-chunk camera LDD (DCameraScLdd, restored from kernelhwsrv BRANCH_RCL_3 into third_party/symbian2010-camerasc, unmodified, entry renamed)
+# camera: the 2010 shared-chunk camera LDD (DCameraScLdd, restored from kernelhwsrv BRANCH_RCL_3 into third_party/symbian2010-camerasc, unmodified, entry renamed)
 # + the 2010 template PDD (a timer-driven fake sensor that alternates a YUV logo; unmodified) + our two built-in-device wrappers (xk_camerasc.cpp)
 CAMD=third_party/symbian2010-camerasc
 CAMP=$CAMD/bsptemplate/asspandvariant/template_variant/camerasc
@@ -290,7 +290,7 @@ $CXX -c "$EK/xk_minisec.cpp" -o "$OUT/xk_minisec.o"
 # the REAL exstart extension (unmodified baseline TU), statically linked: only its entry point is renamed
 $CXX $DEFS $INCS $PRE -DKernelModuleEntry=X64ExstartEntry -DInitExtension=X64ExstartInit \
      -c "$EKA/kernel/exstart.cpp" -o "$OUT/exstart.o"
-# USB_HOST=1 (usb-host-plan.md, PC P1): the FreeBSD USB host from the pheusb layer merged into the OS tree (its src/usbhost =
+# USB_HOST=1: the FreeBSD USB host from the pheusb layer merged into the OS tree (its src/usbhost =
 # PHEUSB_UH, its third_party/freebsd-usb = FB): the stack (core + kshim, unmodified) with the xHCI driver, the kernel seam
 # (phe_usb_ekern.cpp) and the HID client (phe_usb_hid_ekern.cpp: USB keyboards, mice, tablets, gamepads). No USB LDDs here.
 if [ "${USB_HOST:-0}" = 1 ]; then

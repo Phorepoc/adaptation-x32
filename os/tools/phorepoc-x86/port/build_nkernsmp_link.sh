@@ -16,7 +16,7 @@ export KVIEW KOUT KHS KINC; cd "$KVIEW"
 EKA=$KHS/kernel/eka
 PORT=tools/phorepoc-x86/port
 SMP=$PORT/x64smp
-# x32 (long mode, 32-bit pointers) is THE Path C ABI (user decision 2026-09-20): EKA2's
+# x32 (long mode, 32-bit pointers) is THE Path C ABI: EKA2's
 # compile-time size/offset asserts stay ON. ABI=-m64 keeps the LP64 fallback building
 # (needs -fpermissive + relax_size_asserts.h).
 ABI="${ABI:--mx32}"

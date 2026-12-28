@@ -78,7 +78,7 @@ struct TVmwMob
 	TInt iOffset, iSize;		// DefineMob: a committed range of the pool
 	};
 
-// a surface shared between processes (hildon-port.md 7.43, C4): the owner exports one of its surfaces with its description and
+// a surface shared between processes: the owner exports one of its surfaces with its description and
 // gets a token; another process imports the token and gets the surface id + description to bind as a texture (read only by
 // convention). The share ends when the owner's channel closes (its surfaces are destroyed): an import then fails with KErrNotFound.
 struct TVmwShare

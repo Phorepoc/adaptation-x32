@@ -486,7 +486,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	TUint32 bankBase;
 	TUint32 ramTop = RamBankFromMultiboot(aMultibootInfo, rootPhys + KX64MaxCpus*2*KPageSize, bankBase) & ~(TUint32)KChunkMask;
 	// iTotalRamSize (and much of the kernel's RAM arithmetic) is a TInt, TPhysAddr 32 bits: below 2 GiB.
-	// More needs the LP64 kernel (64-bit TPhysAddr) -- x86-64-port.md X4.34.
+	// More needs the LP64 kernel (64-bit TPhysAddr).
 	if (ramTop > 0x7FE00000u)
 		ramTop = 0x7FE00000u;
 	Zero(rootPhys, KX64MaxCpus*2*KPageSize);
