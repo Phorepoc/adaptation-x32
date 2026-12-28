@@ -919,7 +919,7 @@ TInt TVmwSvga::InitFifo()
 	{
 	const TUint32 fifoPhys = Read(KRegMemStart), fifoSize = Read(KRegMemSize);
 	DPlatChunkHw* chunk = NULL;
-	TInt r = DPlatChunkHw::New(chunk, fifoPhys, fifoSize, EMapAttrSupRw | EMapAttrFullyBlocking);
+	TInt r = DPlatChunkHw::New(chunk, fifoPhys, fifoSize, EMapAttrSupRw | EMapAttrCachedMax);	// (the host's RAM; vmwgfx maps it so too)
 	if (r != KErrNone)
 		return r;
 	iFifo = (volatile TUint32*)chunk->LinearAddress();
@@ -1280,7 +1280,7 @@ TBool TVmwSvga::FifoWrite(const TUint32* aWords, TInt aCount)
 		if (next >= max)
 			next = min;
 		}
-	iFifo[KFifoNextCmd] = next;					// publish: the FIFO memory is mapped uncached, so the words above are already visible
+	iFifo[KFifoNextCmd] = next;					// publish: x86 keeps the order of stores, so the words above are visible first
 	Ping();
 	return ETrue;
 	}
@@ -1288,6 +1288,7 @@ TBool TVmwSvga::FifoWrite(const TUint32* aWords, TInt aCount)
 // vmw_fifo_ping_host: tell the device there is something in the FIFO (once per busy period -- the device clears FIFO_BUSY when it has drained it)
 void TVmwSvga::Ping()
 	{
+	__asm__ __volatile__("mfence" : : : "memory");		// the host clears BUSY and then looks at NEXT_CMD: NEXT_CMD must be out before BUSY is read
 	if (!iFifo[KFifoBusy])
 		{
 		iFifo[KFifoBusy] = 1;

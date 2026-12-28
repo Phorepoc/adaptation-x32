@@ -392,8 +392,10 @@ TPte Mmu::BlankPte(TMemoryAttributes aAttributes, TUint aPteType)
 		{
 	case EMemAttStronglyOrdered:
 	case EMemAttDevice:
-	case EMemAttNormalUncached:
 		pte |= KPdePteUncached;
+		break;
+	case EMemAttNormalUncached:
+		pte |= KPdePteWriteCombine;		// as on ARM: not cached, writes may be merged and reordered (a framebuffer)
 		break;
 	case EMemAttNormalCached:
 		break;

@@ -146,6 +146,11 @@ void X64_InstallDescriptorTables(TInt aCpu, TLinAddr aKernelStackTop)
 		"ltr %w2\n"
 		: : "r"(&g), "r"(&d), "r"((TUint32)(KSelTss + 16*aCpu)) : "rax", "memory");
 
+	// Memory types: entry 1 of the PAT (a page table entry with PWT alone) means write combining instead of write through, which
+	// nothing here uses; the others keep their reset values (0 write back, 2 uncached, 3 strongly uncached). Every x86-64
+	// processor has the PAT, and all of them must agree, so each sets it before anything is mapped that way.
+	__asm__ __volatile__("wrmsr" : : "c"(0x277u), "a"(0x00070106u), "d"(0x00070406u));
+
 	// X4.27b: FS base = the XIP ROM image (global, user-readable in every process). The prebuilt x32
 	// libsupc++ (Ubuntu, -fstack-protector) reads its stack canary at %fs:0x18 in __dynamic_cast /
 	// __do_upcast / __do_dyncast; with FS base 0 the first dynamic_cast of a non-null pointer faulted

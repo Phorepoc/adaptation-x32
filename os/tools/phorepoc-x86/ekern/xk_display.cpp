@@ -596,6 +596,7 @@ static void FlushDfcFn(TAny*)
 	if (nx >= 0 && (moved || underCursor))
 		CursorRect(fb, wpl, nx, ny, ETrue);
 	TheDrawnX = nx;  TheDrawnY = ny;
+	__asm__ __volatile__("sfence" : : : "memory");				// the merged writes leave the processor before the host is told
 	SendDirty();													// SVGA: tell the host what this pass wrote (the cursor included)
 	if (TheFlushedRows != rowsBefore)
 		FrameRecord();
@@ -993,7 +994,10 @@ void X64StartDisplay()
 		// X4.45: map room for the largest mode a host resize may ask for (DISPI refuses modes
 		// bigger than the VRAM, so nothing is written past what the adapter really has)
 		TInt size = Max(TheFb.iPitch * TheFb.iHeight, KFbMapMax);
-		r = DPlatChunkHw::New(TheFbChunk, TheFb.iPhys, size, EMapAttrUserRw | EMapAttrBufferedNC);
+		// The SVGA adapter exists in virtual machines only: its memory is the host's RAM, read by the host's processors, so it is
+		// mapped like RAM (as vmwgfx of Linux does). Any other framebuffer: write combining. Uncached, VirtualBox copied 14 MB/s
+		// and a full picture of 1280x720 took a tenth of a second.
+		r = DPlatChunkHw::New(TheFbChunk, TheFb.iPhys, size, EMapAttrUserRw | (TheSvga ? EMapAttrCachedMax : EMapAttrBufferedC));
 		if (r != KErrNone)
 			TheFbChunk = NULL;
 		Kern::Printf("[display] framebuffer %dx%dx%d pitch %d @ %08x -> lin %08x (%d)",
