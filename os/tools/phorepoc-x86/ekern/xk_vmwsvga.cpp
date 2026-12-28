@@ -38,10 +38,14 @@ static inline TUint32 Inl(TUint16 aPort)
 	{ TUint32 v; __asm__ __volatile__("in eax, dx" : "=a"(v) : "d"(aPort)); return v; }
 static inline void Outl(TUint16 aPort, TUint32 aVal)
 	{ __asm__ __volatile__("out dx, eax" : : "d"(aPort), "a"(aVal) : "memory"); }
+// PCI configuration mechanism #1 is an ADDRESS port (0xCF8) + a DATA port (0xCFC): one lock for every driver's pair
+extern TSpinLock X64PciCfgLock;
 static TUint32 PciRead(TInt aDev, TInt aReg)
-	{ Outl(0xCF8, 0x80000000u | aDev << 11 | (aReg & 0xFC)); return Inl(0xCFC); }
+	{ const TInt irq = __SPIN_LOCK_IRQSAVE(X64PciCfgLock); Outl(0xCF8, 0x80000000u | aDev << 11 | (aReg & 0xFC)); const TUint32 v = Inl(0xCFC);
+	  __SPIN_UNLOCK_IRQRESTORE(X64PciCfgLock, irq); return v; }
 static void PciWrite(TInt aDev, TInt aReg, TUint32 aVal)
-	{ Outl(0xCF8, 0x80000000u | aDev << 11 | (aReg & 0xFC)); Outl(0xCFC, aVal); }
+	{ const TInt irq = __SPIN_LOCK_IRQSAVE(X64PciCfgLock); Outl(0xCF8, 0x80000000u | aDev << 11 | (aReg & 0xFC)); Outl(0xCFC, aVal);
+	  __SPIN_UNLOCK_IRQRESTORE(X64PciCfgLock, irq); }
 
 enum
 	{
@@ -107,8 +111,14 @@ public:
 	static void Isr(TAny* aPtr);
 	static void StepFn(TAny* aPtr);
 private:
-	TUint32 Read(TUint32 aIdx)				{ Outl(iBase, aIdx); return Inl(iBase + 1); }
-	void Write(TUint32 aIdx, TUint32 aVal)	{ Outl(iBase, aIdx); Outl(iBase + 1, aVal); }
+	// the registers are an INDEX port + a VALUE port: a pair must not interleave with another CPU's pair (vmwgfx vmw_write / vmw_read
+	// take dev_priv->hw_lock for exactly this). Without it the display flusher's SYNC write (FifoWrite -> Ping, no iLock) could take the
+	// index of a COMMAND_LOW write on another CPU: the command buffer's address went to the wrong register, the buffer was never
+	// submitted and never completed
+	TUint32 Read(TUint32 aIdx)				{ const TInt irq = __SPIN_LOCK_IRQSAVE(iRegLock); Outl(iBase, aIdx); const TUint32 v = Inl(iBase + 1);
+											  __SPIN_UNLOCK_IRQRESTORE(iRegLock, irq); return v; }
+	void Write(TUint32 aIdx, TUint32 aVal)	{ const TInt irq = __SPIN_LOCK_IRQSAVE(iRegLock); Outl(iBase, aIdx); Outl(iBase + 1, aVal);
+											  __SPIN_UNLOCK_IRQRESTORE(iRegLock, irq); }
 	TInt Negotiate();
 	void Report();
 	TInt InitFifo();
@@ -140,6 +150,7 @@ public:
 	TInt iWait;
 	TInt iCbSlot, iCbLen;
 	DMutex* iLock;
+	TSpinLock iRegLock;						// the INDEX/VALUE register pair (Read / Write)
 	NTimer iTimer;
 	TUint32 iFence;
 	TInt iProbe;							// 0 = not tried, 1 = device up (FIFO configured), < 0 = no usable device
@@ -154,7 +165,7 @@ public:
 	TInt iModeW, iModeH;					// the display mode the registers hold
 	volatile TInt iScanout;					// 1 = a GPU screen target (a client's render target) is what the host shows (see ScanoutDrop)
 	TUint32 iScanoutDrops;
-	TVmwSvga() : iTimer(StepFn, this), iProbe(0), iKPool(NULL), iOtablesUp(0), iSlots(0), iCbSpins(0), iCbTicks(0), iCbs(0), iCbSleeps(0), iModeSet(EFalse), iModeW(0), iModeH(0), iScanout(0), iScanoutDrops(0), iUpdates(0), iUpdatesDropped(0), iFifoFullWaits(0)
+	TVmwSvga() : iTimer(StepFn, this), iProbe(0), iKPool(NULL), iOtablesUp(0), iSlots(0), iCbSpins(0), iCbTicks(0), iCbs(0), iCbSleeps(0), iModeSet(EFalse), iModeW(0), iModeH(0), iScanout(0), iScanoutDrops(0), iUpdates(0), iUpdatesDropped(0), iFifoFullWaits(0), iRegLock(TSpinLock::EOrderGenericIrqLow0)
 		{ memclr(iPtUsed, sizeof(iPtUsed)); }
 	};
 static TVmwSvga* TheSvga;

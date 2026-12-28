@@ -241,6 +241,9 @@ extern "C" void X64_EarlyTrap(SX64TrapFrame* aFrame)
  * (ACPI FADT names it): years are 2000-2099, which is all EKA2's TInt seconds-from-2000 can say anyway.
  ******************************************************************************/
 static TSpinLock RtcLock(TSpinLock::EOrderGenericIrqLow0);
+// PCI configuration mechanism #1: the ADDRESS (0xCF8) + DATA (0xCFC) pair, shared by every driver that probes or configures a
+// device (xk_vmwsvga, xk_e1000, xk_ac97, xk_absmouse); drivers load on demand, from different threads
+TSpinLock X64PciCfgLock(TSpinLock::EOrderGenericIrqLow0);
 
 static TUint8 Cmos(TUint8 aReg)				{ outb(0x70, aReg); return inb(0x71); }
 static void CmosSet(TUint8 aReg, TUint8 aVal)	{ outb(0x70, aReg); outb(0x71, aVal); }

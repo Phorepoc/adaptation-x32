@@ -17,12 +17,18 @@ static inline void XkPortOutw(TUint16 aPort, TUint16 aVal)
 static inline TUint32 XkPciAddr(TInt aBus, TInt aDev, TInt aFn, TInt aReg)
 	{ return 0x80000000u | (TUint32)aBus << 16 | (TUint32)aDev << 11 | (TUint32)aFn << 8 | (TUint32)(aReg & 0xFC); }
 
+// the ADDRESS + DATA pair must not interleave with another CPU's pair: drivers load on demand from different threads, so every
+// access holds one lock (xk_entry.cpp), as the SVGA INDEX/VALUE pair does (vmwgfx hw_lock)
+extern TSpinLock X64PciCfgLock;
 static inline TUint32 XkPciRead(TInt aBus, TInt aDev, TInt aFn, TInt aReg)
-	{ XkPortOutl(0xCF8, XkPciAddr(aBus, aDev, aFn, aReg)); return XkPortInl(0xCFC); }
+	{ const TInt irq = __SPIN_LOCK_IRQSAVE(X64PciCfgLock); XkPortOutl(0xCF8, XkPciAddr(aBus, aDev, aFn, aReg));
+	  const TUint32 v = XkPortInl(0xCFC); __SPIN_UNLOCK_IRQRESTORE(X64PciCfgLock, irq); return v; }
 static inline void XkPciWrite(TInt aBus, TInt aDev, TInt aFn, TInt aReg, TUint32 aVal)
-	{ XkPortOutl(0xCF8, XkPciAddr(aBus, aDev, aFn, aReg)); XkPortOutl(0xCFC, aVal); }
+	{ const TInt irq = __SPIN_LOCK_IRQSAVE(X64PciCfgLock); XkPortOutl(0xCF8, XkPciAddr(aBus, aDev, aFn, aReg)); XkPortOutl(0xCFC, aVal);
+	  __SPIN_UNLOCK_IRQRESTORE(X64PciCfgLock, irq); }
 static inline void XkPciWrite16(TInt aBus, TInt aDev, TInt aFn, TInt aReg, TUint16 aVal)
-	{ XkPortOutl(0xCF8, XkPciAddr(aBus, aDev, aFn, aReg)); XkPortOutw(0xCFC + (aReg & 2), aVal); }
+	{ const TInt irq = __SPIN_LOCK_IRQSAVE(X64PciCfgLock); XkPortOutl(0xCF8, XkPciAddr(aBus, aDev, aFn, aReg));
+	  XkPortOutw(0xCFC + (aReg & 2), aVal); __SPIN_UNLOCK_IRQRESTORE(X64PciCfgLock, irq); }
 
 struct SPciLoc { TInt iBus, iDev, iFn; };
 

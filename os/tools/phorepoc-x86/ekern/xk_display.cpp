@@ -736,8 +736,14 @@ static inline TUint16 Inw(TUint16 aPort)
 enum { EDispiId = 0, EDispiXres = 1, EDispiYres = 2, EDispiBpp = 3, EDispiEnable = 4, EDispiVirtW = 6,
 	   EDispiVirtH = 7, EDispiXoff = 8, EDispiYoff = 9 };
 static const TUint16 KDispiEnabled = 0x01, KDispiLfb = 0x40;
-static TUint16 Dispi(TInt aIndex)				{ Outw(0x1CE, (TUint16)aIndex); return Inw(0x1CF); }
-static void Dispi(TInt aIndex, TInt aVal)		{ Outw(0x1CE, (TUint16)aIndex); Outw(0x1CF, (TUint16)aVal); }
+// the Bochs DISPI INDEX (0x1CE) + DATA (0x1CF) pair: SetMode runs from HAL calls in any thread
+static TSpinLock TheDispiLock(TSpinLock::EOrderGenericIrqLow0);
+static TUint16 Dispi(TInt aIndex)
+	{ const TInt irq = __SPIN_LOCK_IRQSAVE(TheDispiLock); Outw(0x1CE, (TUint16)aIndex); const TUint16 v = Inw(0x1CF);
+	  __SPIN_UNLOCK_IRQRESTORE(TheDispiLock, irq); return v; }
+static void Dispi(TInt aIndex, TInt aVal)
+	{ const TInt irq = __SPIN_LOCK_IRQSAVE(TheDispiLock); Outw(0x1CE, (TUint16)aIndex); Outw(0x1CF, (TUint16)aVal);
+	  __SPIN_UNLOCK_IRQRESTORE(TheDispiLock, irq); }
 
 static void SetMode(TInt aW, TInt aH)
 	{
