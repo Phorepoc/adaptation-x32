@@ -104,7 +104,9 @@ void DebugOutputChar(TUint aChar)
 	__asm__ __volatile__("pushfq; pop %0; cli" : "=r"(flags) : : "memory");
 	const TUint32 at = __e32_atomic_add_ord32(&gHead, 1);
 	gRing[at & (KSize - 1)] = (TUint8)aChar;
-	for (TInt i = 0; i < 10000 && __e32_atomic_load_acq32(&gDone) != at; ++i)
+	// The kernel's own lines (KPrintf) come without the lock, so another processor may still store the character before this one, and
+	// a virtual machine can stop it there for long. Not waiting for it would set gDone back later: the sender would see 4 GB to send.
+	while (gLater && __e32_atomic_load_acq32(&gDone) != at)
 		__asm__ __volatile__("pause");
 	__e32_atomic_store_rel32(&gDone, at + 1);
 	if (flags & 0x200)
