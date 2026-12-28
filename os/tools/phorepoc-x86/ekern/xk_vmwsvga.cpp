@@ -104,6 +104,7 @@ public:
 	TInt SubmitChannel(class DVmwSvgaChannel& aCh, TVmwSubmit& aSub);
 	TInt KernelCmd(const TUint32* aWords, TInt aCount, TUint32 aContext, TUint32 aFlags = 0, TUint32 aDxContext = 0);
 	void ScanoutDrop();
+	void ShowFramebuffer();
 	TInt EnsureObjectTables();
 	TInt BuildTable(class TVmwPool& aPool, TInt aOff, TInt aSize, TUint32& aDepth, TUint64& aBase, TInt*& aPtPages, TInt& aPtCount);
 	TInt PtAlloc();
@@ -668,8 +669,7 @@ TInt DVmwSvgaChannel::Request(TInt aReqNo, TAny* a1, TAny*)
 		else if (op == 0 && s.iScanout)
 			{
 			s.iScanout = 0;
-			const TUint32 full[5] = { KCmdUpdate, 0, 0, (TUint32)s.iModeW, (TUint32)s.iModeH };
-			s.FifoWrite(full, 5);
+			s.ShowFramebuffer();
 			}
 		return s.iScanout;
 		}
@@ -1295,6 +1295,20 @@ void TVmwSvga::Ping()
 		}
 	}
 
+// The framebuffer is the display again. A screen target and the mode registers define the SAME screen 0: defining a target makes the device forget the
+// registers' mode, and destroying it leaves no screen at all (VirtualBox: the display is switched off -- only rectangles that are updated later
+// appear, and the host's pointer has no position on it). Writing the registers makes the framebuffer screen 0 once more; ENABLE stays set, so
+// nothing in the framebuffer is lost. The caller holds no lock that FifoWrite needs.
+void TVmwSvga::ShowFramebuffer()
+	{
+	Write(KRegWidth, iModeW);
+	Write(KRegHeight, iModeH);
+	Write(KRegBitsPerPixel, 32);
+	Write(KRegEnable, KEnableEnable);
+	const TUint32 full[5] = { KCmdUpdate, 0, 0, (TUint32)iModeW, (TUint32)iModeH };
+	FifoWrite(full, 5);
+	}
+
 // A client (Mesa's svga driver, a full-screen GL window) made its render target the display: a screen target replaces the whole VM display
 // while it exists (S2), so what WSERV composes into the framebuffer is invisible. The display driver is the arbiter of what is on screen:
 // the moment it reports a rectangle (WSERV drew something: a note, a status change, a window that is not full-screen any more, the
@@ -1302,6 +1316,7 @@ void TVmwSvga::Ping()
 // to 0 (EVmwCtrlScanout, query) and presents through the window server until it takes the display over again.
 void TVmwSvga::ScanoutDrop()
 	{
+	TBool dropped = EFalse;
 	NKern::ThreadEnterCS();
 	Kern::MutexWait(*iLock);
 	if (iScanout)
@@ -1309,14 +1324,15 @@ void TVmwSvga::ScanoutDrop()
 		const TUint32 cmd[3] = { KCmdDestroyGbScreenTarget, 4, 0 };
 		KernelCmd(cmd, 3, 0);
 		iScanout = 0;
+		dropped = ETrue;
 		++iScanoutDrops;
 		if (iScanoutDrops <= 8)
 			Kern::Printf("[svga] scan-out dropped (#%u): the window server drew something; the host shows the framebuffer again", iScanoutDrops);
 		}
 	Kern::MutexSignal(*iLock);
 	NKern::ThreadLeaveCS();
-	const TUint32 full[5] = { KCmdUpdate, 0, 0, (TUint32)iModeW, (TUint32)iModeH };
-	FifoWrite(full, 5);
+	if (dropped)
+		ShowFramebuffer();
 	}
 
 TBool TVmwSvga::Update(TInt aX, TInt aY, TInt aW, TInt aH)
