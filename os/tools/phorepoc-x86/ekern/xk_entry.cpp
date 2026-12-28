@@ -11,6 +11,8 @@
 #include <x86_mem.h>
 #include <assp.h>
 #include <ncern.h>
+void PheKLogHook();					// core os/src/pheklog: the kernel's messages, kept for dmesg
+TInt PheKLogInstall();
 #include "../port/x64ekern/x64_root.h"
 
 extern "C" void KernelMain();
@@ -341,7 +343,11 @@ class DX64Variant : public Asic
 	{
 public:
 	virtual TMachineStartupType StartupReason()				{ return EStartupColdReset; }
+#ifndef XK_HEADLESS
+	virtual void Init1()									{ PheKLogHook(); X64InterruptInit1(); Kern::SetInitialTimeHandler(X64InitialTime); }
+#else
 	virtual void Init1()									{ X64InterruptInit1(); Kern::SetInitialTimeHandler(X64InitialTime); }
+#endif
 	virtual void GetCpuBootData(SCpuBootData* aInfo);
 	virtual void Init2AP()									{ X64InterruptInit2AP(); X64_StartApTick(); }
 	virtual void Init3()									{ X64_StartSystemTick(); }
@@ -500,6 +506,7 @@ extern "C" TInt X64ExtensionEntry(TInt aReason)
 	if (aReason != KModuleEntryReasonExtensionInit1)
 		return KErrNone;
 	X64StartPower();					// X4.74: before the drivers -- SSM off/restart need it
+	PheKLogInstall();
 	X64StartMediaExtensions();
 	X64StartDisplay();
 	X64StartKeyboard();

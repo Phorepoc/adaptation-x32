@@ -231,6 +231,8 @@ if [ "$TL" = 0 ]; then
 # Open C pipe(): the REAL pipe LDD (unmodified; entry points renamed) as the built-in device pipelib.ldd
 $CXX $DEFS $INCS $MED $PRE -I "$EKA/drivers/pipe" -DCreateLogicalDevice=CreateLogicalDevice_pipe -DKernelModuleEntry=KernelModuleEntry_pipe -c "$EKA/drivers/pipe/dpipe.cpp" -o "$OUT/dpipe.o"
 $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_pipe.cpp" -o "$OUT/xk_pipe.o"
+# the messages for dmesg
+$CXX $DEFS $INCS $PRE -c "${PHOREPOC_CORE:?}/os/src/pheklog/pheklog.cpp" -o "$OUT/pheklog.o"
 # X4.88: AC'97 audio (PDD) + the REAL shared-chunk sound LDD (unmodified; entry renamed). SOUND_TEST=1: a boot sine
 $CXX $DEFS $INCS $MED $PRE -DCreateLogicalDevice=CreateLogicalDevice_soundsc -DKernelModuleEntry=KernelModuleEntry_soundsc -c "$EKA/drivers/soundsc/soundldd.cpp" -o "$OUT/soundldd.o"
 $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_ac97.cpp" -o "$OUT/xk_ac97.o"
@@ -316,7 +318,7 @@ if [ "${KCLEAN:-0}" != 1 ] && [ -f "$LSTAMP" ] && [ "$(cat "$LSTAMP")" = "$LKEY"
 else
 rm -f "$LSTAMP"
 echo "[4/5] link at EKA2's native addresses"
-DRVOBJS=("$OUT/locmedia.o" "$OUT/dmasupport.o" "$OUT/iram.o" "$OUT/xk_media.o" "$OUT/xk_ata.o" "$OUT/xk_ahci.o" "$OUT/xk_i2ctouch.o" "$OUT/xk_display.o" "$OUT/xk_keyboard.o" "$OUT/xk_absmouse.o" "$OUT/xk_timesync.o" "$OUT/d_ethernet.o" "$OUT/xk_e1000.o" "$OUT/dpipe.o" "$OUT/xk_pipe.o" "$OUT/soundldd.o" "$OUT/xk_ac97.o" "$OUT/xk_hda.o" "$OUT/xk_sound.o" "$OUT/xk_vmwsvga.o" "$OUT/xk_bdchannel.o" "$OUT/xk_vmmchannel.o" "$OUT/sgextension.o" "$OUT/sgresource_k.o" "$OUT/sgdevice.o" "$OUT/sgchannel.o" "$OUT/xk_sgresource.o" "$OUT/surfacemanagerdriver.o" "$OUT/surfacemanager_ext.o" "$OUT/cameraldd.o" "$OUT/camerasc_pdd.o" "$OUT/camerasc_sensor.o" "$OUT/xk_camerasc.o" "$OUT/xk_threaddump.o" "$OUT/xk_power.o")
+DRVOBJS=("$OUT/locmedia.o" "$OUT/dmasupport.o" "$OUT/iram.o" "$OUT/xk_media.o" "$OUT/xk_ata.o" "$OUT/xk_ahci.o" "$OUT/xk_i2ctouch.o" "$OUT/xk_display.o" "$OUT/xk_keyboard.o" "$OUT/xk_absmouse.o" "$OUT/xk_timesync.o" "$OUT/d_ethernet.o" "$OUT/xk_e1000.o" "$OUT/dpipe.o" "$OUT/xk_pipe.o" "$OUT/soundldd.o" "$OUT/xk_ac97.o" "$OUT/xk_hda.o" "$OUT/xk_sound.o" "$OUT/xk_vmwsvga.o" "$OUT/xk_bdchannel.o" "$OUT/xk_vmmchannel.o" "$OUT/sgextension.o" "$OUT/sgresource_k.o" "$OUT/sgdevice.o" "$OUT/sgchannel.o" "$OUT/xk_sgresource.o" "$OUT/surfacemanagerdriver.o" "$OUT/surfacemanager_ext.o" "$OUT/cameraldd.o" "$OUT/camerasc_pdd.o" "$OUT/camerasc_sensor.o" "$OUT/xk_camerasc.o" "$OUT/xk_threaddump.o" "$OUT/xk_power.o" "$OUT/pheklog.o")
 if [ "$TL" -gt 0 ]; then
   DRVOBJS=("$OUT/xk_threaddump.o" "$OUT/xk_power.o" "$OUT/phmon_kernel.o" "$OUT/xk_phmon.o" "$OUT/d_comm.o" "$OUT/xk_comm.o")
   [ "$TL" -lt 2 ] || DRVOBJS+=("$OUT/locmedia.o" "$OUT/dmasupport.o" "$OUT/iram.o" "$OUT/xk_media.o" "$OUT/xk_ata.o" "$OUT/xk_ahci.o")
