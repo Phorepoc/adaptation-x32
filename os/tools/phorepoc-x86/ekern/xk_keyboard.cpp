@@ -534,7 +534,7 @@ TInt DPcI8042::KeyboardHal(TAny* aPtr, TInt aFunction, TAny* a1, TAny* /*a2*/)
 // KHWSwitchGrip = 2). A keyboard-slide phone reports its slide here and SysAp publishes it at startup as
 // KHWRMGripStatus; AknCapServer then turns on QWERTY input with the layout in KAknKeyboardSlideOpen (repository
 // 101F876E, board file = 4x12). This board's keyboard is a PC keyboard -- never "closed": grip status 0 = open.
-// (Without it the FEP stayed in keypad mode, where Shift alone is the pencil/edit key -- user, 2026-09-26.)
+// (Without it the FEP stayed in keypad mode, where Shift alone is the pencil/edit key.)
 static const TInt KX64HalSwitchGrip = 2;
 TInt X64SwitchHal(TAny* /*aPtr*/, TInt aFunction, TAny* a1, TAny* /*a2*/)
 	{

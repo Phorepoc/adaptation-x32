@@ -75,7 +75,7 @@ static TInt VmmRequest(TUint32 aType, const TAny* aBody, TInt aBodySize, TAny* a
 	return h->iRc;
 	}
 
-// X4.81 (user: "I can't see any mouse cursor in VirtualBox"): with mouse integration VirtualBox hides its own
+// X4.81, a cursor of its own: with mouse integration VirtualBox hides its own
 // pointer over the VM until the guest hands it a SHAPE -- GUEST_NEEDS_HOST_CURSOR alone left it invisible, and our
 // software cursor steps aside in absolute mode. What Guest Additions do: VMMDevReq_SetPointerShape (type 3) --
 // flags VISIBLE|SHAPE, hot spot, size, then a 1-bpp AND mask (rows byte-padded, the mask padded to 4 bytes;
