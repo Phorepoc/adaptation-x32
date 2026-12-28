@@ -74,6 +74,7 @@ private:
 	void AbsPoll();
 	void PointerTo(TInt aFx, TInt aFy);
 	void Buttons(TUint8 aNow);
+	void Wheel(TInt aSteps);
 	void Emit(const TRawEvent& aEvent);
 	TBool Flush();
 	void KeyByte(TUint8 aByte);
@@ -96,8 +97,9 @@ private:
 	TUint32 iDown[8];						// one bit per key that is held: the low 7 bits of its code, + 128 after an E0 prefix
 	TBool iOn;
 	TBool iMouse;
-	TUint8 iPacket[3];
+	TUint8 iPacket[4];
 	TInt iPacketLen;
+	TInt iPacketSize;						// 3 bytes, 4 from a mouse with a wheel
 	TInt iX, iY, iWidth, iHeight;			// the pointer and the mouse area, in SCREEN pixels
 	TInt iFx, iFy;							// the pointer in framebuffer pixels
 	TUint8 iButtons;
@@ -145,6 +147,14 @@ TBool DPcI8042::InitMouse()
 	Command(0xA8);							// enable the aux port
 	if (!AuxCommand(0xF6))					// set defaults (100 samples/s, 4 counts/mm, stream mode)
 		return EFalse;
+	// a mouse with a wheel says so (ID 3), and sends a fourth byte from then on, after the sample rates 200, 100 and 80 in a row
+	static const TUint8 KKnock[3] = { 200, 100, 80 };
+	TBool knocked = ETrue;
+	for (TInt i=0; i<3; ++i)
+		knocked = AuxCommand(0xF3) && AuxCommand(KKnock[i]) && knocked;
+	iPacketSize = (knocked && AuxCommand(0xF2) && ReadByte() == 3) ? 4 : 3;
+	(void)(AuxCommand(0xF3) && AuxCommand(100));
+	Kern::Printf("[i8042] mouse %s", iPacketSize == 4 ? "with a wheel" : "without a wheel");
 	return AuxCommand(0xF4);				// enable data reporting
 	}
 
@@ -368,12 +378,14 @@ void DPcI8042::MouseByte(TUint8 b)
 	if (iPacketLen == 0 && !(b & 0x08))
 		return;								// byte 0 always has bit 3 set: resynchronise
 	iPacket[iPacketLen++] = b;
-	if (iPacketLen < 3)
+	if (iPacketLen < iPacketSize)
 		return;
 	iPacketLen = 0;
 	const TUint8 f = iPacket[0];
 	if (iAbsKind != EAbsNone)
-		AbsPoll();							// X4.35: the host's position first -- a click lands there
+		AbsPoll();							// the host's position first -- a click lands there
+	if (iPacketSize == 4 && iPacket[3] && !(iAbsActive && iAbsKind != EAbsVmmDev))
+		Wheel((TInt8)iPacket[3]);
 	if (iAbsActive)
 		{
 		if (iAbsKind == EAbsVmmDev)			// VirtualBox: motion via VMMDev, buttons via PS/2
@@ -412,6 +424,16 @@ void DPcI8042::PointerTo(TInt aFx, TInt aFy)
 	iX = x;  iY = y;
 	TRawEvent e;
 	e.Set(TRawEvent::EPointerMove, iX, iY, 0);	// Z = 0 explicitly: Set(x, y) leaves it stack garbage (see a64touch.cpp)
+	Emit(e);
+	}
+
+// The wheel: aSteps > 0 = towards the user. The kernel's events have no type for it; the number is that of phorepoc/phewheel.h (core), the window
+// server knows it, and whoever does not know it passes over it.
+void DPcI8042::Wheel(TInt aSteps)
+	{
+	const TInt KPheRawWheel = 0x57;
+	TRawEvent e;
+	e.Set((TRawEvent::TType)KPheRawWheel, iX, iY, aSteps);
 	Emit(e);
 	}
 
@@ -458,6 +480,8 @@ void DPcI8042::AbsPoll()
 			PointerTo((TInt)(((TUint64)p.iX * X64FbW) >> 16), (TInt)(((TUint64)p.iY * X64FbH) >> 16));
 			if (p.iButtons >= 0)
 				Buttons((TUint8)p.iButtons);
+			if (p.iWheel)
+				Wheel(p.iWheel);
 			}
 		if (iAbsKind == EAbsVmmDev)				// VMMDev reports a state, not a queue
 			break;

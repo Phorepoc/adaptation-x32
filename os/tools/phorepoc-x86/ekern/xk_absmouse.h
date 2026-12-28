@@ -14,6 +14,7 @@ struct SAbsPacket
 	TBool iAbsolute;		// the host is giving absolute positions (else: PS/2 motion is the pointer)
 	TInt iX, iY;			// 0..0xFFFF across the whole framebuffer
 	TInt iButtons;			// PS/2 bit layout (1 left, 2 right, 4 middle); -1 = they come in the PS/2 stream
+	TInt iWheel;			// steps towards the user; 0 when the PS/2 stream carries them
 	};
 
 TInt X64AbsMouseInit();								// which device (TAbsMouseKind); thread context

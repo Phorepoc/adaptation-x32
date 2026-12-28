@@ -156,6 +156,7 @@ static TInt VmmDevRead(SAbsPacket* aOut)
 	aOut->iX = mouse[1];
 	aOut->iY = mouse[2];
 	aOut->iButtons = -1;								// the PS/2 stream carries them
+	aOut->iWheel = 0;
 	return 1;
 	}
 
@@ -210,6 +211,7 @@ static TInt VmMouseRead(SAbsPacket* aOut, TInt aMax)
 		p.iX = r[1];
 		p.iY = r[2];
 		p.iButtons = ((f & 0x20) ? 1 : 0) | ((f & 0x10) ? 2 : 0) | ((f & 0x08) ? 4 : 0);	// PS/2 layout
+		p.iWheel = (TInt8)r[3];
 		}
 	return n;
 	}
