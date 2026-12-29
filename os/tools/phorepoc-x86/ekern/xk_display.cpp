@@ -65,7 +65,7 @@ static TInt DisplayMemoryHandle(TAny* a1);	// EDisplayHalGetDisplayMemoryHandle 
 #ifndef XK_DYNRES
 #define XK_DYNRES 0
 #endif
-enum { EDisplayHalPhoreActive = 0x7101, EDisplayHalPhoreRequest = 0x7102, EDisplayHalPhoreRotate = 0x7103, EDisplayHalPhoreCompat = 0x7104 };
+enum { EDisplayHalPhoreActive = 0x7101, EDisplayHalPhoreRequest = 0x7102, EDisplayHalPhoreRotate = 0x7103, EDisplayHalPhoreCompat = 0x7104, EDisplayHalPhoreSize = 0x7110 };
 // Display rotation (a monitor or a VM window can turn, a phone panel cannot): WSERV draws a rotated screen mode into the
 // shadow screen rotated (the board's draw device, CFbsDrawDevice::SetOrientation), and that draw device tells the display
 // its orientation through EDisplayHalPhoreRotate (CFbsDrawDevice::TOrientation: 0 normal, 1 rotated 90, 3 rotated 270).
@@ -135,6 +135,7 @@ static TInt ModeInfo(TInt aMode, TVideoInfoV01& a)
 	return KErrNone;
 	}
 
+static TInt DisplaySize(TInt aNative);
 static TInt DisplayHal(TAny*, TInt aFunction, TAny* a1, TAny* a2)
 	{
 	switch (aFunction)
@@ -232,6 +233,10 @@ static TInt DisplayHal(TAny*, TInt aFunction, TAny* a1, TAny* a2)
 		X64DisplayCompat((TInt)a1);
 		return KErrNone;
 		}
+	case EDisplayHalPhoreSize:				// a1: 0 = the configured screen, enlarged by the display; 1 = twice its width and height, 1:1
+		if (!Kern::CurrentThreadHasCapability(ECapabilityWriteDeviceData, __PLATSEC_DIAGNOSTIC_STRING("Checked by Hal function EDisplayHalPhoreSize")))
+			return KErrPermissionDenied;
+		return DisplaySize((TInt)a1);
 	case EDisplayHalGetDisplayMemoryHandle:
 		return DisplayMemoryHandle(a1);
 	case EDisplayHalWsRegisterSwitchOnScreenHandling:
@@ -300,6 +305,7 @@ static DPlatChunkHw* TheScreenChunk;		// user-RW, cached: what the HAL hands out
 static TUint32* TheScreen;
 static TPhysAddr TheScreenPhys;				// the shadow's pages (EDisplayHalGetDisplayMemoryHandle commits a chunk over them)
 static TInt TheScreenBytes;
+static TInt TheBaseW, TheBaseH;				// the configured screen (EDisplayHalPhoreSize)
 static DMutex* TheMemMutex;				// serialises the first EDisplayHalGetDisplayMemoryHandle calls (made with the shadow)
 static TUint32* TheMirror;					// supervisor copy of what the framebuffer shows of the screen
 static TDfcQue* TheFlushQ;
@@ -361,6 +367,9 @@ static void RotDfcFn(TAny*);								// the display turns (EDisplayHalPhoreRotate
 static TDfc TheRotDfc(RotDfcFn, NULL, 2);
 static void CompatDfcFn(TAny*);								// the S60 compatibility scale (EDisplayHalPhoreCompat), on the same queue
 static TDfc TheCompatDfc(CompatDfcFn, NULL, 2);
+static void SizeDfcFn(TAny*);								// the size of the screen (EDisplayHalPhoreSize), on the same queue
+static TDfc TheSizeDfc(SizeDfcFn, NULL, 2);
+static const TInt KSizeMax = XK_DYNRES ? 1 : 2;				// the shadow has room for the configured screen times this
 static TInt TheCompatWanted = 1;							// the scale the window server's screen mode asked for
 TInt X64Compat = 1;											// the scale the display shows the screen's top-left corner at (1 = native: the whole screen 1:1)
 
@@ -626,7 +635,7 @@ void X64DisplayKick()
 
 static TInt StartShadow()
 	{
-	const TInt size = (ScreenWpl() * X64ScreenH * 4 + 0xFFF) & ~0xFFF;
+	const TInt size = (((X64ScreenW * KSizeMax + 15) & ~15) * X64ScreenH * KSizeMax * 4 + 0xFFF) & ~0xFFF;
 	TPhysAddr phys;
 	TInt r = Epoc::AllocPhysicalRam(size, phys);
 	if (r == KErrNone)
@@ -654,6 +663,8 @@ static TInt StartShadow()
 	TheModeDfc.SetDfcQ(TheFlushQ);
 	TheRotDfc.SetDfcQ(TheFlushQ);
 	TheCompatDfc.SetDfcQ(TheFlushQ);
+	TheSizeDfc.SetDfcQ(TheFlushQ);
+	TheBaseW = X64ScreenW;  TheBaseH = X64ScreenH;
 	TheFlushTimer.OneShot(NKern::TimerTicks(KFlushMs));
 	return KErrNone;
 	}
@@ -926,6 +937,55 @@ static void CompatDfcFn(TAny*)
 	TheDrawnX = TheDrawnY = -1;
 	MarkDirty(0, 0, TheFb.iWidth, TheFb.iHeight);
 	Kern::Printf("[display] compat scale %d: showing %dx%d of the screen x%d at (%d,%d)", X64Compat, X64ActiveW, X64ActiveH, X64Scale, X64ScreenOx, X64ScreenOy);
+	}
+
+// The size of the screen: the configured one, which the display enlarges, or twice its width and height, shown 1:1 where it was
+// shown x2. The window server asks for it once at its start, before a screen driver reads the size or opens the shadow's memory
+// (afterwards the size stays). A framebuffer that cannot show all of the larger screen refuses it.
+static TInt TheSizeWanted;
+static volatile TInt TheSizeResult;
+static TInt DisplaySize(TInt aNative)
+	{
+	if (aNative != 0 && aNative != 1)
+		return KErrArgument;
+	if (!TheScreenChunk || !TheMirror || aNative + 1 > KSizeMax)
+		return aNative ? KErrNotSupported : KErrNone;
+	if (X64ScreenW == TheBaseW * (aNative + 1))
+		return KErrNone;
+	if (TheMemChunk)
+		return KErrInUse;
+	NKern::ThreadEnterCS();
+	TheSizeWanted = aNative + 1;
+	TheSizeResult = 1;
+	TheSizeDfc.Enque();
+	while (TheSizeResult == 1)
+		NKern::Sleep(1);
+	NKern::ThreadLeaveCS();
+	return TheSizeResult;
+	}
+
+static void SizeDfcFn(TAny*)
+	{
+	const TInt oldW = X64ScreenW, oldH = X64ScreenH;
+	X64ScreenW = TheBaseW * TheSizeWanted;  X64ScreenH = TheBaseH * TheSizeWanted;
+	if ((TInt)TheFb.iWidth < DispW() || (TInt)TheFb.iHeight < DispH())
+		SetMode(DispW(), DispH());									// (keeps the old mode if refused)
+	TInt r = KErrNone;
+	if ((TInt)TheFb.iWidth < DispW() || (TInt)TheFb.iHeight < DispH())
+		{
+		X64ScreenW = oldW;  X64ScreenH = oldH;
+		r = KErrNotSupported;
+		}
+	X64FbW = TheFb.iWidth;  X64FbH = TheFb.iHeight;
+	X64Scale = Max(1, Min(X64FbW / DispW(), X64FbH / DispH()));
+	X64ActiveW = Min(X64FbW, X64ScreenW);  X64ActiveH = Min(X64FbH, X64ScreenH);
+	PlaceScreen();
+	memclr(TheScreen, TheScreenBytes);
+	memclr((TAny*)TheFbChunk->LinearAddress(), TheFb.iPitch * TheFb.iHeight);
+	MirrorStale();
+	TheDrawnX = TheDrawnY = -1;
+	Kern::Printf("[display] screen %dx%d x%d at (%d,%d) of %dx%d -> %d", X64ScreenW, X64ScreenH, X64Scale, X64ScreenOx, X64ScreenOy, X64FbW, X64FbH, r);
+	TheSizeResult = r;
 	}
 
 // a framebuffer pixel -> the shadow pixel under it (the pointer: xk_keyboard.cpp), clamped to the screen
