@@ -107,11 +107,15 @@ static const TUint16 KPm1PwrBtn = 0x0100;				// PM1_STS / PM1_EN bit 8
 // 6 s: core SysAp's power-key options (2026-10-15) run the long action (default: the power menu) at a 2 s hold and
 // switch off at 5 s (KPhPkOffUs) -- a 3 s hold only opened the menu, so the PC never switched off.
 static const TInt KPowerKeyHoldMs = 6000;
+// Somebody who presses another key or touches the screen meanwhile is answering the menu: the power key is let go, and the menu
+// stays. Not before this time, or the press would be too short to open the menu.
+static const TInt KPowerKeyMenuMs = 3000;
 
 class TX64PowerButton
 	{
 public:
 	TInt Start();
+	void OtherInput();
 private:
 	static void Isr(TAny* aPtr);
 	static void PressDfc(TAny* aPtr);
@@ -122,11 +126,13 @@ private:
 	TUint16 iSts, iEn;									// PM1a status / enable ports
 	TInt iHandle;
 	TBool iHeld;
+	TBool iAnswered;
+	TUint32 iPressed;									// NKern::TickCount() of the press
 	TDfc iDfc;
 	TDfc iReleaseDfc;
 	NTimer iRelease;
 public:
-	TX64PowerButton() : iHeld(EFalse), iDfc(PressDfc, this, 1), iReleaseDfc(ReleaseDfc, this, 1), iRelease(ReleaseIsr, this) {}
+	TX64PowerButton() : iHeld(EFalse), iAnswered(EFalse), iPressed(0), iDfc(PressDfc, this, 1), iReleaseDfc(ReleaseDfc, this, 1), iRelease(ReleaseIsr, this) {}
 	};
 
 TInt TX64PowerButton::Start()
@@ -185,7 +191,29 @@ void TX64PowerButton::PressDfc(TAny* aPtr)
 	Kern::AddEvent(e);
 	X64DisplayKick();
 	Kern::Printf("[power] power button -> power key held %d ms (SysAp: switch off)", KPowerKeyHoldMs);
+	b.iPressed = NKern::TickCount();
+	b.iAnswered = EFalse;
 	b.iRelease.OneShot(NKern::TimerTicks(KPowerKeyHoldMs));
+	}
+
+// a key, a mouse button or a finger went down (thread context)
+void TX64PowerButton::OtherInput()
+	{
+	if (!iHeld || iAnswered)
+		return;
+	iAnswered = ETrue;
+	if (!iRelease.Cancel())
+		return;											// it is being let go already
+	const TInt left = NKern::TimerTicks(KPowerKeyMenuMs) - (TInt)(NKern::TickCount() - iPressed);
+	iRelease.OneShot(Max(left, 1));
+	Kern::Printf("[power] another key or a touch: the power key is let go, the menu stays");
+	}
+
+static TX64PowerButton* TheButton;
+void X64PowerButtonInput()
+	{
+	if (TheButton)
+		TheButton->OtherInput();
 	}
 
 void TX64PowerButton::ReleaseIsr(TAny* aPtr)
@@ -213,4 +241,6 @@ void X64StartPower()
 	TX64PowerButton* button = new TX64PowerButton;
 	if (button && button->Start() != KErrNone)
 		Kern::Printf("[power] no ACPI power button");
+	else
+		TheButton = button;
 	}

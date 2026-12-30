@@ -17,6 +17,7 @@
 #include "xk_dwi2c.h"
 #include "xk_gt9xx.h"
 void X64DisplayKick();				// xk_display.cpp: an input event -> a display pass now
+void X64PowerButtonInput();			// xk_power.cpp: a finger went down
 
 // the screen the OS draws (make_ekern.sh SCREEN=WxH)
 #ifndef XK_SCREEN_W
@@ -64,6 +65,8 @@ void DI2cTouch::Poll()
 			e.Set(iDown ? TRawEvent::EPointerMove : TRawEvent::EButton1Down, x, y, 0);
 			Kern::AddEvent(e);
 			X64DisplayKick();
+			if (!iDown)
+				X64PowerButtonInput();
 			iDown = ETrue;
 			}
 		else if (iDown)

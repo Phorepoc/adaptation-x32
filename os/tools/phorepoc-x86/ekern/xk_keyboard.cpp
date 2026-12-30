@@ -55,6 +55,7 @@ static const TInt KAbsIrqPollMs = 500;		// X4.43: with the VMMDev interrupt work
 
 extern TInt X64ScreenW, X64ScreenH, X64Scale, X64ScreenOx, X64ScreenOy, X64FbW, X64FbH;	// xk_display.cpp (X4.35)
 void X64DisplayKick();								// xk_display.cpp: an input event -> a display pass now
+void X64PowerButtonInput();							// xk_power.cpp: a key or button went down
 extern void X64SetCursorPos(TInt aX, TInt aY);		// xk_display.cpp: the software cursor (X4.33)
 
 class DPcI8042
@@ -367,6 +368,8 @@ void DPcI8042::KeyByte(TUint8 b)
 		return;
 	else
 		iDown[key >> 5] |= bit;
+	if (!up)
+		X64PowerButtonInput();
 	TRawEvent e;
 	e.Set(up ? TRawEvent::EKeyUp : TRawEvent::EKeyDown, std, 0);
 	Emit(e);
@@ -447,6 +450,8 @@ void DPcI8042::Buttons(TUint8 aNow)
 		{
 		if ((aNow ^ iButtons) & KBit[i])
 			{
+			if (aNow & KBit[i])
+				X64PowerButtonInput();
 			TRawEvent e;
 			e.Set((aNow & KBit[i]) ? KDown[i] : KUp[i], iX, iY, 0);
 			Emit(e);
