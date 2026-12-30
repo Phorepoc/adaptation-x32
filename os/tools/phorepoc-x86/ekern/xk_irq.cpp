@@ -588,7 +588,25 @@ static TUint32 CalibrateLapicTimerPerMs()
 	outb(0x42, (TUint8)KPit10ms);  outb(0x42, (TUint8)(KPit10ms>>8));
 	LapicWr(0x380, 0xFFFFFFFFu);
 	TUint64 tsc0 = Rdtsc();
-	while (!(inb(0x61) & 0x20)) {}			// OUT2 goes high when the count expires
+	// OUT2 goes high when the count expires. A firmware may have the PIT's clock switched off: then the ACPI PM timer measures
+	// the 10 ms (each port read takes about a microsecond, so 200000 are far more than 10 ms). High from the beginning: no PIT.
+	TInt tries = (inb(0x61) & 0x20) ? 0 : 200000;
+	while (tries > 0 && !(inb(0x61) & 0x20))
+		--tries;
+	if (tries <= 0)
+		{
+		PmTmrLook();
+		Kern::Printf("[ekern] the PIT does not count: measuring with %s", PmTmrPort ? "the ACPI PM timer" : "an assumed processor clock");
+		LapicWr(0x380, 0xFFFFFFFFu);
+		tsc0 = Rdtsc();
+		if (PmTmrPort)
+			{
+			const TUint32 from = PmTmrRead();
+			for (TInt i = 0; i < 2000000 && ((PmTmrRead() - from) & PmTmrMask) < (TUint32)(KPmHz / 100); ++i) {}
+			}
+		else
+			while (Rdtsc() - tsc0 < 20000000) {}	// 10 ms at 2 GHz
+		}
 	TUint32 elapsed = 0xFFFFFFFFu - LapicRd(0x390);
 	X64_TscPerMs = (TUint32)((Rdtsc() - tsc0) / 10);	// the same 10 ms, for the TSC (X4.23)
 	LapicWr(0x380, 0);

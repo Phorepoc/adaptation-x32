@@ -62,6 +62,9 @@ TInt PheSyborgInterrupt::iHandle;
 #include "syborg_serial.cpp"
 #undef Interrupt
 
+// Many PCs have no COM1: every register then reads 0xFF, which looks like characters without end.
+static TBool PortThere()						{ return Inb(KCom1 + 5) != 0xFF; }
+
 static TUint32 PheUartReadReg(TLinAddr, TUint32 aReg)
 	{
 	switch (aReg)
@@ -69,7 +72,7 @@ static TUint32 PheUartReadReg(TLinAddr, TUint32 aReg)
 	case DCommSyborgSoc::SERIAL_DATA:
 		return Inb(KCom1);
 	case DCommSyborgSoc::SERIAL_FIFO_COUNT:
-		return (Inb(KCom1 + 5) & 1u) ? 1 : 0;
+		return PortThere() && (Inb(KCom1 + 5) & 1u) ? 1 : 0;
 	default:
 		return 0;
 		}
@@ -84,6 +87,8 @@ static void PheUartWriteReg(TLinAddr, TUint32 aReg, TUint32 aVal)
 		Outb(KCom1, (TUint8)aVal);
 		break;
 	case DCommSyborgSoc::SERIAL_INT_ENABLE:
+		if (!PortThere())
+			break;
 		if (aVal)
 			{
 			while (Inb(KCom1 + 5) & 1u)		// characters typed before Open: drop them, else the edge never comes
