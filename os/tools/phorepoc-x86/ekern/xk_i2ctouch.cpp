@@ -45,6 +45,7 @@ public:
 	NTimer iTimer;
 	TDfc iDfc;
 	TBool iDown;
+	TInt iX, iY;								// where the finger was last
 	TInt iW, iH;
 	static void TimerCb(TAny* aSelf) { ((DI2cTouch*)aSelf)->iDfc.Add(); }
 	static void PollDfc(TAny* aSelf) { ((DI2cTouch*)aSelf)->Poll(); }
@@ -62,6 +63,7 @@ void DI2cTouch::Poll()
 			{
 			TInt x, y;
 			Gt9xx::ToScreen(iDev, p[0], XK_TOUCH_ROTATE, iW, iH, x, y);
+			iX = x;  iY = y;
 			e.Set(iDown ? TRawEvent::EPointerMove : TRawEvent::EButton1Down, x, y, 0);
 			Kern::AddEvent(e);
 			X64DisplayKick();
@@ -71,7 +73,7 @@ void DI2cTouch::Poll()
 			}
 		else if (iDown)
 			{
-			e.Set(TRawEvent::EButton1Up);
+			e.Set(TRawEvent::EButton1Up, iX, iY, 0);		// a button takes a release elsewhere for a finger that slid away
 			Kern::AddEvent(e);
 			iDown = EFalse;
 			}
