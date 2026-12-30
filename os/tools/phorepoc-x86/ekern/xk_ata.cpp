@@ -18,13 +18,13 @@
 // DMA, the secondary channel, LBA48, AHCI.
 //
 // Local drives: the RAM drive stays local drive 0 (C:, the loader's writable system drive, present
-// with or without a disk); this medium's partitions take local drives 1-4, which ESTART's
-// auto-detect maps to D:, E:, ... and mounts through elocal (DetectELocal: EMediaHardDisk + a FAT
-// partition type). A disk with no MBR (a "superfloppy" FAT volume, or blank) is one partition covering
-// the whole disk -- blank means F32 sees it corrupt and `format d:` in ESHELL makes it a FAT volume.
+// with or without a disk); this medium's volume takes the first of its local drives. Which part of the
+// disk that is, and whether the disk may be used at all, is decided in xk_diskvol.h before anything is
+// registered: the system writes to C: and formats an empty one, and a disk with somebody's data must be left alone.
 #include <drivers/locmedia.h>
 #include <partitions.h>
 #include "variantmediadef.h"
+#include "xk_diskvol.h"
 
 _LIT(KPddName, "Media.Ata");
 _LIT(KAtaDriveName, "Ata");
@@ -61,6 +61,8 @@ TInt XkAhciTransfer(TBool aWrite, TUint32 aLba, TInt aCount, TUint8* aBuf) __att
 TInt XkAhciFlush() __attribute__((weak));
 static TBool UseAhci;
 
+static TInt AtaCommand(TInt aUnit, TUint8 aCmd, TUint32 aLba, TInt aCount, TUint8* aBuf);
+
 static TInt CardMediaId = -1;		// the ELOCD media id (not the TMediaDevice) of the card, set when it registers
 
 class DPhysicalDeviceMediaAta : public DPhysicalDevice
@@ -89,7 +91,7 @@ private:
 	TInt Read(TLocDrvRequest& m);
 	TInt Write(TLocDrvRequest& m);
 	TInt Transfer(TLocDrvRequest& m, TBool aWrite);
-	TInt Command(TUint8 aCmd, TUint32 aLba, TInt aCount, TUint8* aBuf);
+	TInt Command(TUint8 aCmd, TUint32 aLba, TInt aCount, TUint8* aBuf) { return AtaCommand(iUnit, aCmd, aLba, aCount, aBuf); }
 	TInt Flush();
 private:
 	TInt iUnit;							// 0 = primary master (the hard disk), 1 = primary slave (the memory card, X4.111)
@@ -100,6 +102,7 @@ private:
 
 static TUint32 AtaSectorsU[2];		// LBA28 capacity of the primary master / slave; 0 = no ATA disk there
 #define AtaSectors AtaSectorsU[iUnit]
+static SXkVolume AtaVolume[2];		// the part of the disk that is ours (xk_diskvol.h); nothing is written outside it
 static DMutex* AtaLock;				// one channel, several F32 drive threads (one per partition)
 
 // Wait until BSY clears (and, for aDrq, DRQ sets). Spins briefly, then sleeps a tick at a time.
@@ -173,25 +176,15 @@ static TUint32 Identify(TInt aUnit)
 	return 0;
 	}
 
-// ---- the media driver -----------------------------------------------------------------------------
-
-TInt DMediaDriverAta::DoCreate()
+// aCount sectors (1..KBufSectors) at aLba, into/out of aBuf. Called with AtaLock held, or before the driver is registered.
+static TInt AtaCommand(TInt aUnit, TUint8 aCmd, TUint32 aLba, TInt aCount, TUint8* aBuf)
 	{
-	if (!AtaSectors)
-		return KErrNotReady;
-	SetTotalSizeInBytes((Int64)AtaSectors << KSectorShift);
-	return KErrNone;
-	}
-
-// aCount sectors (1..KBufSectors) at aLba, into/out of aBuf. Called with AtaLock held.
-TInt DMediaDriverAta::Command(TUint8 aCmd, TUint32 aLba, TInt aCount, TUint8* aBuf)
-	{
-	if (UseAhci && iUnit == 0)
+	if (UseAhci && aUnit == 0)
 		return XkAhciTransfer(aCmd == KCmdWriteSectors, aLba, aCount, aBuf);
 	TInt r = WaitReady(EFalse);
 	if (r != KErrNone)
 		return r;
-	SelectLba(iUnit, aLba, aCount);
+	SelectLba(aUnit, aLba, aCount);
 	Outb(KAtaCmd, aCmd);
 	Delay400ns();
 	for (TInt i=0; i<aCount; ++i, aBuf+=KSectorSize)
@@ -204,6 +197,41 @@ TInt DMediaDriverAta::Command(TUint8 aCmd, TUint32 aLba, TInt aCount, TUint8* aB
 			InsW(KAtaData, aBuf, KSectorSize/2);
 		}
 	return WaitReady(EFalse);
+	}
+
+static TInt ReadForDecision(TInt aUnit, TUint64 aLba, TInt aCount, TUint8* aBuf)
+	{
+	return AtaCommand(aUnit, KCmdReadSectors, (TUint32)aLba, aCount, aBuf);
+	}
+
+// May this disk be used? If not, it counts as absent: 0 sectors, no drive, no access.
+static void DecideVolume(TInt aUnit)
+	{
+	if (!AtaSectorsU[aUnit])
+		return;
+	TUint8* buf = (TUint8*)Kern::Alloc(KXkVolBufSectors * KSectorSize);
+	SXkVolume& v = AtaVolume[aUnit];
+	v.iWhy = "no memory to look at it";
+	const TBool ok = buf && XkFindVolume(ReadForDecision, aUnit, AtaSectorsU[aUnit], buf, v);
+	Kern::Free(buf);
+	if (ok)
+		Kern::Printf("[ata] unit %d: %s is used, first sector %u, %u MB, type %02x%s", aUnit, v.iWhy,
+						(TUint)v.iFirst, (TUint)(v.iCount >> 11), v.iType, v.iEmpty ? ", empty" : "");
+	else
+		{
+		Kern::Printf("[ata] unit %d: the disk (%u MB) is LEFT ALONE: %s", aUnit, AtaSectorsU[aUnit] >> 11, v.iWhy);
+		AtaSectorsU[aUnit] = 0;
+		}
+	}
+
+// ---- the media driver -----------------------------------------------------------------------------
+
+TInt DMediaDriverAta::DoCreate()
+	{
+	if (!AtaSectors)
+		return KErrNotReady;
+	SetTotalSizeInBytes((Int64)AtaSectors << KSectorShift);
+	return KErrNone;
 	}
 
 TInt DMediaDriverAta::Flush()
@@ -225,6 +253,9 @@ TInt DMediaDriverAta::Transfer(TLocDrvRequest& m, TBool aWrite)
 	const Int64 len = m.Length();
 	if (pos < 0 || len < 0 || pos + len > ((Int64)AtaSectors << KSectorShift))
 		return KErrArgument;
+	const SXkVolume& v = AtaVolume[iUnit];
+	if (aWrite && (pos < (Int64)(v.iFirst << KSectorShift) || pos + len > (Int64)((v.iFirst + v.iCount) << KSectorShift)))
+		return KErrAccessDenied;
 	TInt done = 0;
 	while (done < len)
 		{
@@ -282,7 +313,7 @@ TInt DMediaDriverAta::Caps(TLocDrvRequest& m)
 	else
 		{
 		caps.iDriveAtt = KDriveAttLocal | KDriveAttInternal;
-		caps.iMediaAtt = 0;
+		caps.iMediaAtt = AtaVolume[0].iEmpty ? KMediaAttFormattable : 0;	// a damaged volume is not formatted by itself
 		}
 	caps.iFileSystemId = KDriveFileSysFAT;
 	caps.iPartitionType = d.iPartitionType;
@@ -310,58 +341,16 @@ TInt DMediaDriverAta::Request(TLocDrvRequest& m)
 	return r;
 	}
 
-static void SetEntry(TPartitionEntry& aDest, const TMBRPartitionEntry& aSrc)
-	{
-	aDest.iPartitionBaseAddr = (Int64)aSrc.iFirstSector << KSectorShift;
-	aDest.iPartitionLen = (Int64)aSrc.iNumSectors << KSectorShift;
-	aDest.iBootIndicator = aSrc.iX86BootIndicator;
-	aDest.iPartitionType = aSrc.iPartitionType;
-	}
-
-// A FAT boot sector (a superfloppy volume) also ends in 55 AA: tell it from an MBR by its jump.
-static TBool IsFatBootSector(const TUint8* aSector)
-	{
-	return (aSector[0] == 0xEB || aSector[0] == 0xE9) && aSector[11] == 0 && aSector[12] == 2;	// bytes/sector 512
-	}
-
 // Fixed media: ELOCD's OpenMediaDriver wants KErrNone for "done, synchronously" (locmedia.cpp).
 TInt DMediaDriverAta::PartitionInfo(TPartitionInfo& anInfo)
 	{
-	anInfo.iPartitionCount = 0;
+	const SXkVolume& v = AtaVolume[iUnit];
 	anInfo.iMediaSizeInBytes = TotalSizeInBytes();
-	NKern::ThreadEnterCS();
-	Kern::MutexWait(*AtaLock);
-	TInt r = Command(KCmdReadSectors, 0, 1, iBuf);
-	Kern::MutexSignal(*AtaLock);
-	NKern::ThreadLeaveCS();
-	if (r != KErrNone)
-		return r;
-	TInt n = 0;
-	if (*(TUint16*)(iBuf + KMBRSignatureOffset) == KMBRSignature && !IsFatBootSector(iBuf))
-		{
-		TMBRPartitionEntry pe[KMBRMaxPrimaryPartitions];
-		memcpy(pe, iBuf + KMBRFirstPartitionOffset, sizeof(pe));	// (the table is not 4-byte aligned)
-		TInt boot = -1;
-		for (TInt i=0; i<KMBRMaxPrimaryPartitions; ++i)
-			if (pe[i].IsDefaultBootPartition())
-				{ SetEntry(anInfo.iEntry[n++], pe[i]); boot = i; break; }
-		for (TInt i=0; i<KMBRMaxPrimaryPartitions; ++i)
-			if (i != boot && (pe[i].IsValidDosPartition() || pe[i].IsValidFAT32Partition()))
-				SetEntry(anInfo.iEntry[n++], pe[i]);
-		}
-	if (n == 0)
-		{
-		// no MBR: the whole disk is one volume (FAT32 past 2 GB, as a formatter would choose)
-		anInfo.iEntry[0].iPartitionBaseAddr = 0;
-		anInfo.iEntry[0].iPartitionLen = TotalSizeInBytes();
-		anInfo.iEntry[0].iBootIndicator = 0;
-		anInfo.iEntry[0].iPartitionType = TotalSizeInBytes() > (Int64(2047) << 20) ? KPartitionTypeWin95FAT32 : KPartitionTypeFAT16;
-		n = 1;
-		}
-	anInfo.iPartitionCount = n;
-	Kern::Printf("[ata] %d partition(s); first at sector %d, %d MB, type %02x", n,
-					(TInt)(anInfo.iEntry[0].iPartitionBaseAddr >> KSectorShift),
-					(TInt)(anInfo.iEntry[0].iPartitionLen >> 20), anInfo.iEntry[0].iPartitionType);
+	anInfo.iEntry[0].iPartitionBaseAddr = (Int64)(v.iFirst << KSectorShift);
+	anInfo.iEntry[0].iPartitionLen = (Int64)(v.iCount << KSectorShift);
+	anInfo.iEntry[0].iBootIndicator = 0;
+	anInfo.iEntry[0].iPartitionType = v.iType;
+	anInfo.iPartitionCount = 1;
 	return KErrNone;
 	}
 
@@ -404,10 +393,14 @@ static TBool AtaPddInstalled;
 // X4.30: probe only (xk_media.cpp asks first, to decide which medium becomes C:). 0 = no disk.
 TUint32 X64ProbeAtaDisk()
 	{
-	if (!AtaSectorsU[0])
-		AtaSectorsU[0] = Identify(0);
+	static TBool done;
+	if (done)
+		return AtaSectorsU[0];
+	done = ETrue;
+	AtaSectorsU[0] = Identify(0);
 	if (!AtaSectorsU[0] && XkAhciProbe && (AtaSectorsU[0] = XkAhciProbe()) != 0)
 		UseAhci = ETrue;
+	DecideVolume(0);
 	return AtaSectorsU[0];
 	}
 
@@ -415,8 +408,13 @@ TUint32 X64ProbeAtaDisk()
 TUint32 X64ProbeAtaCard()
 	{
 	X64ProbeAtaDisk();
-	if (!AtaSectorsU[1] && !UseAhci)
+	static TBool done;
+	if (!done && !UseAhci)
+		{
 		AtaSectorsU[1] = Identify(1);
+		DecideVolume(1);
+		}
+	done = ETrue;
 	return AtaSectorsU[1];
 	}
 
@@ -449,7 +447,7 @@ void X64StartAtaDisk(TInt aFirstDrive)
 	{
 	if (!X64ProbeAtaDisk())
 		{
-		Kern::Printf("[ata] no ATA disk on the primary IDE channel");
+		Kern::Printf("[ata] no disk to use");
 		return;
 		}
 	for (TInt i=0; i<ATA_DRIVECOUNT; ++i)
