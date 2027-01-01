@@ -80,6 +80,7 @@ static TUint32 Cpu0Phase;		// counts since the last tick run, at the sleep
 static TUint32 Cpu0SleepCounts;	// the one-shot's initial count
 static TUint32 Cpu0Carry;		// counts past the last tick run (the periodic restart's phase offset)
 static void Cpu0WakeTicks(TSubScheduler& aSS, TBool aExpired);
+extern "C" void X64_IdleTickStart(TInt aCpu);
 const TInt KMaxIdleMs = 100;
 // ... and with an ACPI PM timer (xboot.cpp: the KX64SuperPm1Evt word's top byte) the sleep is measured on it instead: VirtualBox delivers the
 // local-APIC timer late across a halt AND its count lags, so a sleep counted in timer counts lost ~11 % of real time
@@ -499,6 +500,10 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 	if (X64_HaltPollEnd(ss.iCpuNum))		// a wake-up sent to this CPU's idle loop as a store counts as the IPI
 		ss.iRescheduleNeededFlag = TRUE;
 
+	// an AP wakes from its halt with its timer stopped. The thread this interrupt readies may run from the end of it on, long before NKIdle
+	// comes back: without the tick it would have no timeslice, and a thread of the same priority would wait until it blocks
+	if (ss.iCpuNum != 0 && ApTickStopped[ss.iCpuNum])
+		X64_IdleTickStart(ss.iCpuNum);
 	TBool caughtUp = EFalse;
 	if (Cpu0Tickless && ss.iCpuNum == 0)	// cpu 0's first interrupt since a tickless sleep: the skipped ticks first
 		{ Cpu0WakeTicks(ss, vec == KVecTimer); caughtUp = ETrue; }
