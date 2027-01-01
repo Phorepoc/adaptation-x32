@@ -820,6 +820,8 @@ TInt M::DemandPagingFault(TAny* aExceptionInfo)
 
 	// check access type...
 	TUint accessPermissions = EUser; // we only allow paging of user memory
+	if((exc.iExcErrorCode&3)==1)
+		return KErrAbort; // PHOREPOC: a page that is there refused a read or an instruction fetch: no page of ours to bring back
 	if(exc.iExcErrorCode&(1<<1))
 		accessPermissions |= EReadWrite;
 
