@@ -686,15 +686,17 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 				TUint32 f = 0;
 				switch (dt[2 + 2*i])
 					{
-#ifndef XK_HEADLESS
+#if !defined(XK_HEADLESS) || XK_HEADLESS >= 3	// (the network tier has these three)
 					case 1: f = SYMVAL(X64CreateLdd_enet); break;		// Sys\Bin\enet.ldd
 					case 2: f = SYMVAL(X64CreatePdd_e1000); break;		// Sys\Bin\ethernet.pdd
+					case 8: f = SYMVAL(X64CreateLdd_pipe); break;		// pipelib.ldd (Open C pipe())
+#endif
+#ifndef XK_HEADLESS
 					case 3: f = SYMVAL(X64CreateLdd_soundsc); break;	// Sys\Bin\esoundsc.ldd (X4.88)
 					case 4: f = SYMVAL(X64CreatePdd_sound); break;		// Sys\Bin\soundsc.pdd
 					case 5: f = SYMVAL(X64CreateLdd_camerasc); break;	// Sys\Bin\ecamerasc.ldd (camera C1)
 					case 6: f = SYMVAL(X64CreatePdd_camerasc); break;	// Sys\Bin\camerasc.pdd
 					case 7: f = SYMVAL(X64CreateLdd_sgdevice); break;	// Sys\Bin\sgdevice.ldd (Graphics Resource, RSgImage)
-					case 8: f = SYMVAL(X64CreateLdd_pipe); break;		// pipelib.ldd (Open C pipe())
 					case 9: f = SYMVAL(X64CreateLdd_surfmgr); break;	// Sys\Bin\surfacemanagerdriver.ldd (NGA surface manager)
 #endif
 					default: Die("ROM section: unknown built-in device id");

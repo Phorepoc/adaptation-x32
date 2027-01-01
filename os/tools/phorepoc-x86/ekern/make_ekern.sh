@@ -227,11 +227,11 @@ if [ "$TL" = 0 ] || [ "$TL" -ge 3 ]; then
 # whose message has reached the driver, or it is lost with more than one CPU)
 $CXX $DEFS $INCS $MED $PRE -DCreateLogicalDevice=CreateLogicalDevice_enet -c "$EK/d_ethernet.cpp" -o "$OUT/d_ethernet.o"
 $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_e1000.cpp" -o "$OUT/xk_e1000.o"
-fi
-if [ "$TL" = 0 ]; then
 # Open C pipe(): the REAL pipe LDD (unmodified; entry points renamed) as the built-in device pipelib.ldd
 $CXX $DEFS $INCS $MED $PRE -I "$EKA/drivers/pipe" -DCreateLogicalDevice=CreateLogicalDevice_pipe -DKernelModuleEntry=KernelModuleEntry_pipe -c "$EKA/drivers/pipe/dpipe.cpp" -o "$OUT/dpipe.o"
 $CXX $DEFS $INCS $MED $PRE -c "$EK/xk_pipe.cpp" -o "$OUT/xk_pipe.o"
+fi
+if [ "$TL" = 0 ]; then
 # the messages for dmesg
 $CXX $DEFS $INCS $PRE -c "${PHOREPOC_CORE:?}/os/src/pheklog/pheklog.cpp" -o "$OUT/pheklog.o"
 # X4.88: AC'97 audio (PDD) + the REAL shared-chunk sound LDD (unmodified; entry renamed). SOUND_TEST=1: a boot sine
@@ -323,7 +323,7 @@ DRVOBJS=("$OUT/locmedia.o" "$OUT/dmasupport.o" "$OUT/iram.o" "$OUT/xk_media.o" "
 if [ "$TL" -gt 0 ]; then
   DRVOBJS=("$OUT/xk_threaddump.o" "$OUT/xk_power.o" "$OUT/phmon_kernel.o" "$OUT/xk_phmon.o" "$OUT/d_comm.o" "$OUT/xk_comm.o")
   [ "$TL" -lt 2 ] || DRVOBJS+=("$OUT/locmedia.o" "$OUT/dmasupport.o" "$OUT/iram.o" "$OUT/xk_media.o" "$OUT/xk_ata.o" "$OUT/xk_ahci.o")
-  [ "$TL" -lt 3 ] || DRVOBJS+=("$OUT/d_ethernet.o" "$OUT/xk_e1000.o")
+  [ "$TL" -lt 3 ] || DRVOBJS+=("$OUT/d_ethernet.o" "$OUT/xk_e1000.o" "$OUT/dpipe.o" "$OUT/xk_pipe.o")
 fi
 NK=$KOUT/nkernsmp
 ld -m elf32_x86_64 -n -z max-page-size=0x1000 -T "$EK/ekern.lds" -Map "$OUT/ekern.map" -o "$OUT/ekern.elf32" \
