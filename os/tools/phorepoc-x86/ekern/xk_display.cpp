@@ -452,7 +452,7 @@ static inline TUint32 ScreenPixelAt(TInt aX, TInt aY)
 		{ const TInt t = sx;  sx = X64ScreenW - 1 - sy;  sy = t; }
 	else if (X64Rot == 3)
 		{ const TInt t = sx;  sx = sy;  sy = X64ScreenH - 1 - t; }
-	return Shade(TheScreen[sy*ScreenWpl() + sx]);
+	return Shade(TheMirror[sy*X64ScreenW + sx]);			// (the mirror, not the screen: the next pass compares with it)
 	}
 
 // the cursor rectangle at framebuffer (aX,aY), clipped: the arrow, or (aDraw false) what is under it
