@@ -74,6 +74,7 @@ public:
 	TLinAddr iMmio;
 	TUint8* iDma;
 	TInt iMissedLogs;
+	TUint32 iNotSent;
 	TPhysAddr iDmaPhys;
 	TUint8 iMac[6];
 	TInt iRxNext;							// the next receive slot the card will fill
@@ -88,7 +89,7 @@ public:
 	NTimer iPoll;
 	TBool iRefused;							// ReceiveFrame: the LDD had no buffer for the slot iCur
 	NTimer iRetry;
-	TE1000() : iMissedLogs(0), iRxDfc(RxDfcFn, this, 1), iPoll(PollFn, this), iRefused(EFalse), iRetry(RetryFn, this) {}
+	TE1000() : iMissedLogs(0), iNotSent(0), iRxDfc(RxDfcFn, this, 1), iPoll(PollFn, this), iRefused(EFalse), iRetry(RetryFn, this) {}
 	};
 static TE1000* TheNic;
 
@@ -171,8 +172,13 @@ TInt TE1000::Send(const TUint8* aFrame, TInt aLength)
 		return KErrArgument;
 	STxDesc* tx = (STxDesc*)(iDma + KTxRingOff);
 	STxDesc& d = tx[iTxNext];
-	if (d.iCmd && !(d.iStatus & KDescDd))					// the card has not sent this slot yet
+	const STxDesc& after = tx[(iTxNext + 1) % KTxN];		// one slot stays free: a tail equal to the head says "empty", and a full ring never went out
+	if ((d.iCmd && !(d.iStatus & KDescDd)) || (after.iCmd && !(after.iStatus & KDescDd)))	// not sent yet
+		{
+		if (!(iNotSent++ & 0xFF))
+			Kern::Printf("[e1000] frames not sent (send ring full): %d", iNotSent);
 		return KErrOverflow;
+		}
 	memcpy(iDma + KTxBufOff + iTxNext*KBuf, aFrame, aLength);
 	d.iAddr = iDmaPhys + KTxBufOff + iTxNext*KBuf;
 	d.iLength = (TUint16)aLength;
