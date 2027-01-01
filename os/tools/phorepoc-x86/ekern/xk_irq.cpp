@@ -80,6 +80,7 @@ static TUint32 Cpu0Phase;		// counts since the last tick run, at the sleep
 static TUint32 Cpu0SleepCounts;	// the one-shot's initial count
 static TUint32 Cpu0Carry;		// counts past the last tick run (the periodic restart's phase offset)
 static void Cpu0WakeTicks(TSubScheduler& aSS, TBool aExpired);
+extern "C" void X64_IdleKickCpu0();
 extern "C" void X64_IdleTickStart(TInt aCpu);
 const TInt KMaxIdleMs = 100;
 // ... and with an ACPI PM timer (xboot.cpp: the KX64SuperPm1Evt word's top byte) the sleep is measured on it instead: VirtualBox delivers the
@@ -499,6 +500,17 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 	++ss.iSSX.iIrqCount;
 	if (X64_HaltPollEnd(ss.iCpuNum))		// a wake-up sent to this CPU's idle loop as a store counts as the IPI
 		ss.iRescheduleNeededFlag = TRUE;
+
+	// the interrupt that ends a halt may switch to a thread at its end: NKern::DoIdle goes on only when that thread waits again. So this is the
+	// place that says the processor is not idle any more, as the 2010 kernel does (nkernsmp/x86/vectors.cia, __X86VectorIrq). Without it cpu 0
+	// took every processor for idle while a thread computed on one, and slept: the clock stood still meanwhile, and under VirtualBox, which
+	// delivers no timer interrupt as long as another processor runs code, for good
+	if (!(__atomic_load_n(&TheScheduler.iCpusNotIdle, __ATOMIC_SEQ_CST) & ss.iCpuMask))
+		{
+		__e32_atomic_ior_ord32(&TheScheduler.iCpusNotIdle, ss.iCpuMask);
+		if (ss.iCpuNum != 0)
+			X64_IdleKickCpu0();
+		}
 
 	// an AP wakes from its halt with its timer stopped. The thread this interrupt readies may run from the end of it on, long before NKIdle
 	// comes back: without the tick it would have no timeslice, and a thread of the same priority would wait until it blocks

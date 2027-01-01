@@ -147,8 +147,8 @@ EXPORT_C TUint32 NKern::CpuTimeMeasFreq()
 /* --- Idle ------------------------------------------------------------------- */
 /* The idle protocol, as the 2010 nkernsmp NKern::DoIdle (until 2026-12-01 a bare "sti; hlt": no CPU was ever marked
  * idle, so idle DFCs never ran and a board idle handler was never called). The 2010 x86 version marks the CPU busy
- * again in its IRQ entry (vectors.cia "lock or iCpusNotIdle"); this port's IRQ entry does not, so the mark is made
- * after the wake as the 2010 ARM version does (nkernsmp/arm/ncutils.cpp; the arm64 sibling is the same code).
+ * again in its IRQ entry (vectors.cia "lock or iCpusNotIdle"), and so does this port (X64_Trap); the mark after the wake,
+ * as in the 2010 ARM version (nkernsmp/arm/ncutils.cpp), stays for a wake without an interrupt (halt polling).
  * No core retirement: the 2010 x86 kernel has none either. Entered and left with interrupts on. */
 extern "C" SCpuIdleHandler CpuIdleHandler;			/* x64s_ncsched.cpp */
 extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle);		/* xk_irq.cpp */
