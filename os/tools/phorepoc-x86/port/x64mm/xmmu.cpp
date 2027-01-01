@@ -133,6 +133,10 @@ void TTLBIPI::InvalidateForPagesIsr(TGenericIPI* aTLBIPI)
 		{
 		TRACE2(("TLBInv %08x", a.iAddr[i]));
 		DoInvalidateTLBForPage(a.iAddr[i]);
+		// PHOREPOC x64: a thread of this CPU may be copying to or from the page at the alias of its page table (DMemModelThread::Alias).
+		// The alias has the same offset in its chunk; without this the copy went on in the old page while the page was being moved
+		if (X64_CpuSpace[NKern::CurrentCpu()].iAliases)
+			DoInvalidateTLBForPage(TLinAddr(SubScheduler().i_AliasLinAddr) + (a.iAddr[i] & (KChunkMask & ~KPageMask)));
 		}
 	}
 
