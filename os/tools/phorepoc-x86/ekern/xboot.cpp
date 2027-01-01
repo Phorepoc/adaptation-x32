@@ -401,7 +401,7 @@ static TUint FindCpus(TUint32 aInfo, TUint8* aApicIds, TUint aMax, TUint8* aIsa)
 // Soft-off: RSDT -> "FACP" (FADT): PM1a_CNT_BLK [64], PM1b_CNT_BLK [68], DSDT [40]; the DSDT's AML
 // names \_S5 = Package {SLP_TYPa, SLP_TYPb, ...} (NameOp 08 "_S5_" PackageOp 12 PkgLength NumElements,
 // each element a BytePrefix 0A value or a bare Zero/One). Same identity-map reason as FindCpus. X4.74.
-static void FindPowerOff(TUint32 aInfo, TInt* aSp)
+static void FindPowerOff(TUint32 aInfo, TInt* aSp, TUint32 aSuper)
 	{
 	aSp[KX64SuperPm1a] = aSp[KX64SuperPm1b] = 0;
 	aSp[KX64SuperPm1Evt] = aSp[KX64SuperSci] = aSp[KX64SuperSmiCmd] = 0;
@@ -431,6 +431,9 @@ static void FindPowerOff(TUint32 aInfo, TInt* aSp)
 		aSp[KX64SuperPm1Evt] = (TInt)((*(const TUint32*)(t+56) & 0xFFFF) | (TUint32)t[88] << 16);
 		aSp[KX64SuperSci] = (TInt)(*(const TUint16*)(t+46) | (TUint32)t[52] << 16);
 		aSp[KX64SuperSmiCmd] = (TInt)*(const TUint32*)(t+48);
+		// GPE0_BLK [80] and GPE1_BLK [84], their lengths [92] and [93]
+		for (TInt k=0; k<2; ++k)
+			((SX64Gpe*)(TLinAddr)(aSuper + KX64GpeOffset))->iBlock[k] = t[92+k] ? (*(const TUint32*)(t+80+4*k) & 0xFFFF) | (TUint32)t[92+k] << 16 : 0;
 		// the PM timer: PM_TMR_BLK [76] (I/O port), PM_TMR_LEN [91] = 4; FLAGS [112] bit 8 = TMR_VAL_EXT (32-bit counter)
 		{
 		const TUint32 tmr = *(const TUint32*)(t+76) & 0xFFFF, evt = *(const TUint32*)(t+56) & 0xFFFF;
@@ -777,7 +780,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 		sp.iReserved[3+i] = ids[i];
 	Trace("CPUs reported by the ACPI MADT", n);
 	}
-	FindPowerOff(aMultibootInfo, sp.iReserved);				// [14..15], xk_board.h (X4.74)
+	FindPowerOff(aMultibootInfo, sp.iReserved, superPhys);				// [14..15], xk_board.h (X4.74)
 	Trace("ACPI S5 PM1a (port | SLP_TYP<<16)", (TUint32)sp.iReserved[KX64SuperPm1a]);
 	Trace("ACPI PM1 event block (port | len<<16)", (TUint32)sp.iReserved[KX64SuperPm1Evt]);
 	Trace("ACPI SCI (irq | ACPI_ENABLE<<16)", (TUint32)sp.iReserved[KX64SuperSci]);

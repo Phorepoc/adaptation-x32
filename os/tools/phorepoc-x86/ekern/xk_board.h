@@ -43,4 +43,8 @@ const TUint32 KX64PmTmrOffShift = 24;
 const TUint32 KX64PmTmrOffMask  = 0x7F;
 const TUint32 KX64PmTmr32       = 0x80000000u;
 
+// the ACPI general-purpose event blocks (FADT GPE0_BLK, GPE1_BLK), at this offset of the super page: I/O port | length in bytes << 16, 0 = none
+const TUint32 KX64GpeOffset       = 0xD08;
+struct SX64Gpe { TUint32 iBlock[2]; };
+
 #endif

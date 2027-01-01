@@ -121,6 +121,9 @@ private:
 	static void PressDfc(TAny* aPtr);
 	static void ReleaseIsr(TAny* aPtr);
 	static void ReleaseDfc(TAny* aPtr);
+	void QuietGpes();
+	static inline TUint8 Inb(TUint16 aPort)
+		{ TUint8 v; __asm__ __volatile__("in al, dx" : "=a"(v) : "d"(aPort)); return v; }
 	static inline TUint16 Inw(TUint16 aPort)
 		{ TUint16 v; __asm__ __volatile__("in ax, dx" : "=a"(v) : "d"(aPort)); return v; }
 	TUint16 iSts, iEn;									// PM1a status / enable ports
@@ -134,6 +137,31 @@ private:
 public:
 	TX64PowerButton() : iHeld(EFalse), iAnswered(EFalse), iPressed(0), iDfc(PressDfc, this, 1), iReleaseDfc(ReleaseDfc, this, 1), iRelease(ReleaseIsr, this) {}
 	};
+
+// The firmware can hand over with general-purpose events switched on (notebooks: the embedded controller's). They raise the SCI too, and
+// as nobody here answers them it would stay raised: an interrupt without an end, more than 100000 a second on a real notebook, and one processor
+// busy with it. ACPI 4.8.4.1: a block is its status half, then its enable half; a status bit is cleared with a 1.
+void TX64PowerButton::QuietGpes()
+	{
+	const SX64Gpe& g = *(const SX64Gpe*)((const TUint8*)&Kern::SuperPage() + KX64GpeOffset);
+	for (TInt b=0; b<2; ++b)
+		{
+		const TUint32 port = g.iBlock[b] & 0xFFFF, half = (g.iBlock[b] >> 16) / 2;
+		TInt on = 0;
+		for (TUint32 i=0; port && i<half; ++i)
+			{
+			const TUint8 was = Inb((TUint16)(port+half+i));
+			if (!was)
+				continue;
+			for (TUint8 w=was; w; w&=(TUint8)(w-1))
+				++on;
+			Outb((TUint16)(port+half+i), 0);
+			Outb((TUint16)(port+i), 0xFF);
+			}
+		if (on)
+			Kern::Printf("[power] %d general-purpose events of the firmware switched off", on);
+		}
+	}
 
 TInt TX64PowerButton::Start()
 	{
@@ -152,13 +180,14 @@ TInt TX64PowerButton::Start()
 		for (TInt i=0; i<300 && !(Inw((TUint16)cnt) & 1); ++i)
 			NKern::Sleep(1);
 		}
+	QuietGpes();
 	iDfc.SetDfcQ(Kern::DfcQue0());
 	iReleaseDfc.SetDfcQ(Kern::DfcQue0());
 	Outw(iSts, KPm1PwrBtn);								// write-1-to-clear a stale press
 	iHandle = Interrupt::Bind(EX64IrqPciRouted | (TInt)(sci & 0xF), Isr, this);
 	if (iHandle < 0)
 		return iHandle;
-	Outw(iEn, (TUint16)(Inw(iEn) | KPm1PwrBtn));
+	Outw(iEn, KPm1PwrBtn);								// nothing else: the SCI is a level, and only the button is answered here
 	Interrupt::Enable(iHandle);
 	Kern::Printf("[power] ACPI power button: PM1 event %04x, SCI irq %d", iSts, sci & 0xFFFF);
 	return KErrNone;
