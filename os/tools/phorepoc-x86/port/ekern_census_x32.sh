@@ -103,6 +103,8 @@ for tu in $TUS; do
   [ "$tu" = memmodel/epoc/flexible/mmu/mmapping.cpp ] && src="$PORT/x64mm/mmapping.cpp"
   # cancelling a timer waits for an expiry handler that is on its way (marked-delta copy)
   [ "$tu" = kernel/stimer.cpp ] && src="$PORT/x64mm/stimer.cpp"
+  # a server that closes cancels a message it has accepted but not read yet (marked-delta copy)
+  [ "$tu" = kernel/sipc.cpp ] && src="$PORT/x64mm/sipc.cpp"
   # X4.44: FindRomCode never hands back a ROM code segment whose load failed (marked-delta copy)
   [ "$tu" = memmodel/epoc/pcodeseg.cpp ] && src="$PORT/x64mm/pcodeseg.cpp"
   if $CXX $DEFS $XD $INCS $PRE -c "$src" -o "$o" 2>"$log"; then
